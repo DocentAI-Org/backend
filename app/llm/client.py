@@ -152,7 +152,11 @@ class OpenAICompatProvider:
             response = self._client.embeddings.create(model=model, input=texts, **extra)
         except OpenAIError as exc:
             raise LLMError(str(exc)) from exc
-        return [item.embedding for item in sorted(response.data, key=lambda d: d.index)]
+        items = response.data
+        # Some OpenAI-compatible APIs (Gemini's) leave the index out: keep their order.
+        if all(item.index is not None for item in items):
+            items = sorted(items, key=lambda d: d.index)
+        return [item.embedding for item in items]
 
     def is_reachable(self, model: str) -> bool:
         try:
