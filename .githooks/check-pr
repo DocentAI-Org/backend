@@ -10,7 +10,9 @@ fail() { echo "✗ $*" >&2; failed=1; }
 # 1. The title becomes the squash commit (CONTRIBUTING.md: squash-merged PRs).
 title_file="$(mktemp)"
 printf '%s\n' "$PR_TITLE" > "$title_file"
-COMMIT_RULES=pr-title "$hooks_dir/commit-msg" "$title_file" || fail "PR title (above)."
+title_rules=pr-title
+[[ "$PR_BRANCH" =~ ^dependabot/ ]] && title_rules=dependabot
+COMMIT_RULES="$title_rules" "$hooks_dir/commit-msg" "$title_file" || fail "PR title (above)."
 
 # 2. Branches: NNN-name for a feature, type/name for everything else, all into develop.
 #    Only a release reaches main: a pull request from develop into main.
@@ -36,11 +38,6 @@ if ! [[ "$PR_BRANCH" =~ ^dependabot/ ]]; then
   done
 fi
 
-# 4. Every commit in the branch follows the commit rules.
-while read -r sha; do
-  message_file="$(mktemp)"
-  git log -1 --format=%B "$sha" > "$message_file"
-  "$hooks_dir/commit-msg" "$message_file" || fail "Commit ${sha:0:7} (above)."
-done < <(git rev-list --no-merges "$PR_BASE_SHA..$PR_HEAD_SHA")
+# Commits inside the branch are not checked: only the squashed one, the title, stays.
 
 exit "$failed"

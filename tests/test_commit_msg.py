@@ -22,18 +22,19 @@ def run_hook(tmp_path: Path, message: str, rules: str = "commit") -> int:
 @pytest.mark.parametrize(
     "message",
     [
-        "feat(chat): T045 grounded tutor replies",
-        "fix(material): T031-T037 handle empty pages",
-        "feat(api)!: T050 rename topics endpoint",
-        "docs(spec): 002 material topics",
-        "docs(constitution): v1.1.0",
-        "ci(github): run tests against Supabase",
-        "test(access): T062 access matrix",
-        "feat(chat): T045 respuestas con citas del material validado del curso\n",
-        "fix(chat): T045 empty choices\n\nWhy it matters.\n\nCo-Authored-By: X <x@y.z>",
+        "feat: cite the source of each tutor reply",
+        "feat: T045 cite the source of each tutor reply",
+        "fix: T031-T037 handle empty pages",
+        "feat!: rename the topics endpoint",
+        "docs: write the rules every contributor works by",
+        "ci: run tests against Supabase",
+        "test: check the access matrix",
+        "perf: embed fragments in batches",
+        "feat: responder con citas del material validado del curso\n",
+        "fix: keep empty choices\n\nWhy it matters.\n\nCo-Authored-By: X <x@y.z>",
         "Merge branch 'main' into 001-api-v1-contract",
-        "fixup! feat(chat): T045 grounded tutor replies",
-        "# comment from git\nchore(deps): bump fastapi",
+        "fixup! feat: cite the source of each tutor reply",
+        "# comment from git\nchore: bump fastapi",
     ],
 )
 def test_valid_messages_pass(tmp_path: Path, message: str) -> None:
@@ -44,18 +45,17 @@ def test_valid_messages_pass(tmp_path: Path, message: str) -> None:
     "message",
     [
         "Add initial backend structure",
-        "feat: T045 missing scope",
-        "feat(chat): grounded tutor replies without task",
-        "fix(chat): no task either",
-        "Feat(chat): T045 wrong case",
-        "feat(Chat): T045 uppercase scope",
-        "feat(chat):T045 no space",
-        "feat(chat): T045 trailing period.",
-        "wip(chat): unknown type",
-        "docs(spec): " + "x" * 61,
-        "docs(spec): ñ" * 6,
-        "feat(chat): T045 header\nbody without blank line",
-        "feat(chat): T4500X not a task id",
+        "feat(chat): cite sources with a scope",
+        "feat: Cite sources with a capital",
+        "feat: T045 Cite sources with a capital after the task",
+        "Feat: wrong case",
+        "feat:no space",
+        "feat: trailing period.",
+        "style: a type that no longer exists",
+        "wip: unknown type",
+        "docs: " + "x" * 67,
+        "docs: ñ" * 12,
+        "feat: header\nbody without blank line",
     ],
 )
 def test_invalid_messages_fail(tmp_path: Path, message: str) -> None:
@@ -63,13 +63,21 @@ def test_invalid_messages_fail(tmp_path: Path, message: str) -> None:
 
 
 def test_header_length_counts_characters_not_bytes(tmp_path: Path) -> None:
-    header = "docs(spec): " + "ñ" * 60  # 72 characters, 132 bytes
+    header = "docs: a" + "ñ" * 65  # 72 characters, 137 bytes
 
     assert run_hook(tmp_path, header) == 0
 
 
-def test_pr_titles_do_not_need_a_task_id(tmp_path: Path) -> None:
-    title = "feat(api): 001 API v1 contract for the MVP"
+def test_pr_titles_name_no_task_and_no_number(tmp_path: Path) -> None:
+    title = "feat: cite the source of each reply"
 
     assert run_hook(tmp_path, title, rules="pr-title") == 0
-    assert run_hook(tmp_path, title) == 1
+    assert run_hook(tmp_path, "feat: T045 cite the source", rules="pr-title") == 1
+    assert run_hook(tmp_path, "feat: cite the source (#12)", rules="pr-title") == 1
+
+
+def test_dependabot_titles_keep_their_capital(tmp_path: Path) -> None:
+    title = "build: Bump fastapi from 0.1 to 0.2"
+
+    assert run_hook(tmp_path, title, rules="dependabot") == 0
+    assert run_hook(tmp_path, title, rules="pr-title") == 1
