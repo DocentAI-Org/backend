@@ -235,6 +235,43 @@ def test_an_openrouter_route_without_a_key_never_sends_another_key(
         router.chat_json("sys", [], route=Route("openrouter", "x/y:free", None))
 
 
+class FakeEmbeddings:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        return SimpleNamespace(data=[SimpleNamespace(index=0, embedding=[0.1] * 1024)])
+
+
+def recorded_requests(router: LLMRouter, name: str) -> tuple[dict, dict]:
+    """The chat and embedding requests the router's own provider for `name` sends."""
+    reply = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="{}"))],
+        model="m",
+        usage=None,
+    )
+    completions, embeddings = FakeMessages(reply), FakeEmbeddings()
+    provider = router._get(name)
+    provider._client = SimpleNamespace(
+        chat=SimpleNamespace(completions=completions), embeddings=embeddings
+    )
+    provider.complete_json(model="m", system="s", messages=[], temperature=0.2)
+    provider.embed("e", ["uno"], None)
+    return completions.calls[0], embeddings.calls[0]
+
+
+def test_openrouter_requests_ask_for_providers_that_keep_no_data(env) -> None:
+    router = LLMRouter(env(OPENROUTER_API_KEY="sk-or-test"))
+
+    chat, embedding = recorded_requests(router, "openrouter")
+    local_chat, local_embedding = recorded_requests(router, "ollama")
+
+    deny = {"provider": {"data_collection": "deny"}}
+    assert chat["extra_body"] == deny and embedding["extra_body"] == deny
+    assert "extra_body" not in local_chat and "extra_body" not in local_embedding
+
+
 def test_an_openrouter_call_is_logged_under_the_model_chosen(env) -> None:
     class Renaming(FakeProvider):
         """OpenRouter may answer with another name (a dated slug, no ":free")."""
