@@ -176,6 +176,10 @@ class FakeCatalog:
 class FakeStorage:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
+        self.reachable = True
+
+    def is_reachable(self) -> bool:
+        return self.reachable
 
     def upload(self, path: str, content: bytes, content_type: str) -> None:
         self.objects[path] = content
