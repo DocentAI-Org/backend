@@ -19,6 +19,26 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pyright
       - run: uv run python scripts/export_openapi.py --check
+      # The image Railway runs (spec 027): it refuses local secrets outside development,
+      # holds no .env, and answers health on the PORT it is given with its commit.
+      - name: Build the image
+        run: docker build -t docentai-backend .
+      - name: The image refuses the default secrets in staging
+        run: |
+          if docker run --rm -e ENVIRONMENT=staging docentai-backend > refused.txt 2>&1; then
+            echo "The image started with the default secrets"; exit 1
+          fi
+          grep "must be set in the staging environment" refused.txt
+      - name: The image holds no .env
+        run: docker run --rm --entrypoint sh docentai-backend -c 'test ! -e .env'
+      - name: The image answers health on its PORT with its commit
+        env:
+          COMMIT: ${{ github.sha }}
+        run: |
+          docker run -d --name api -p 8080:8080 -e PORT=8080 -e GIT_COMMIT="$COMMIT" docentai-backend
+          for _ in $(seq 30); do curl -sf localhost:8080/v1/health > health.json && break; sleep 1; done
+          docker logs api
+          jq -e --arg commit "$COMMIT" '.commit == $commit' health.json
       - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
         with:
           version: 2.122.0
