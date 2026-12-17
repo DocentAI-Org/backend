@@ -19,7 +19,11 @@ def test_staging_refuses_the_default_secrets() -> None:
         ValidationError,
         match="LOG_PSEUDONYM_SECRET, STUDY_EXPORT_SECRET must be set in the staging",
     ):
-        _settings(environment="staging")
+        _settings(
+            environment="staging",
+            log_pseudonym_secret="change-me",
+            study_export_secret="change-me-too",
+        )
 
 
 def test_staging_starts_with_its_own_secrets() -> None:
