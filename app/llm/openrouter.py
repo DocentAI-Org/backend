@@ -114,6 +114,8 @@ class PriceTable:
     def refresh(self, base_url: str) -> None:
         if self._clock() < self._next_fetch:
             return
+        # Requests arriving meanwhile use the prices as they are.
+        self._next_fetch = self._clock() + self.RETRY_SECONDS
         try:
             # Called through the module, so tests can replace it.
             self.fill(fetch_models(base_url, None))

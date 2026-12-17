@@ -238,6 +238,10 @@ def _provider(
     if name == "openrouter":
         base_url = settings.openrouter_base_url
         api_key = credential.api_key if credential else settings.openrouter_api_key
+        # Without one the SDK would send OPENAI_API_KEY to OpenRouter: a course may
+        # still name a server OpenRouter model the server no longer has a key for.
+        if not api_key:
+            raise LLMError("OPENROUTER_API_KEY is not set.")
     elif credential:
         base_url, api_key = (
             credential.base_url or settings.openai_base_url,
@@ -287,10 +291,11 @@ class LLMRouter:
     ) -> ChatResult:
         """`route` is the course's (specs/019); otherwise the server's for the task."""
         route = route or self._settings.route(task)
+        provider = self._get(route.provider, route.credential)
         if route.provider == "openrouter":
             # The interaction log costs the call with these (specs/026).
             openrouter.PRICES.refresh(self._settings.openrouter_base_url)
-        result = self._get(route.provider, route.credential).complete_json(
+        result = provider.complete_json(
             model=route.model,
             system=system,
             messages=messages,
