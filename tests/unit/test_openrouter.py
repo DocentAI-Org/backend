@@ -164,3 +164,84 @@ def test_a_stored_openrouter_key_lists_and_checks_through_openrouter(
         ("key", BASE, "sk-or-own-1234"),
         ("models", BASE, "sk-or-own-1234"),
     ]
+
+
+# --- US3: the price table and the cost ---------------------------------------------
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def listing(monkeypatch):
+    """OpenRouter's public list, counted; `fail` makes it unreachable."""
+    state = {"fetches": 0, "fail": False}
+
+    def fetch(base_url, api_key, client=None):
+        state["fetches"] += 1
+        if state["fail"]:
+            raise httpx.ConnectError("no route")
+        return openrouter.parse_models(LIST)
+
+    monkeypatch.setattr(openrouter, "fetch_models", fetch)
+    return state
+
+
+def test_the_table_keeps_known_prices_only(listing) -> None:
+    table = openrouter.PriceTable(Clock())
+
+    table.refresh(BASE)
+
+    assert table.get("qwen/qwen-2.5-7b-instruct") == (0.04, 0.1)
+    assert table.get("meta-llama/llama-3.3-70b-instruct:free") == (0.0, 0.0)
+    assert table.get("openrouter/auto") is None
+    assert table.get("qwen2.5:7b") is None
+
+
+def test_the_table_is_fetched_again_after_an_hour(listing) -> None:
+    clock = Clock()
+    table = openrouter.PriceTable(clock)
+
+    table.refresh(BASE)
+    clock.now += 3599
+    table.refresh(BASE)
+    assert listing["fetches"] == 1
+
+    clock.now += 2
+    table.refresh(BASE)
+    assert listing["fetches"] == 2
+
+
+def test_a_failed_fetch_keeps_the_prices_and_waits_a_minute(listing) -> None:
+    clock = Clock()
+    table = openrouter.PriceTable(clock)
+    table.refresh(BASE)
+    listing["fail"] = True
+
+    clock.now += 3601
+    table.refresh(BASE)
+    clock.now += 59
+    table.refresh(BASE)
+
+    assert listing["fetches"] == 2
+    assert table.get("qwen/qwen-2.5-7b-instruct") == (0.04, 0.1)
+    clock.now += 2
+    table.refresh(BASE)
+    assert listing["fetches"] == 3
+
+
+def test_the_catalogue_fills_the_table(monkeypatch, listing) -> None:
+    table = openrouter.PriceTable(Clock())
+    monkeypatch.setattr(openrouter, "PRICES", table)
+    stored = CredentialAccess(uuid.uuid4(), "openrouter", "Mine", None, "sk-or-1234")
+
+    ModelCatalog(settings()).credential_models(stored)
+
+    assert table.get("qwen/qwen-2.5-7b-instruct") == (0.04, 0.1)
+    table.refresh(BASE)
+    assert listing["fetches"] == 1

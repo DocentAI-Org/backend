@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Route, Settings
+from app.llm import openrouter
 from app.llm.client import (
     AnthropicProvider,
     ChatResult,
@@ -19,6 +20,7 @@ from app.llm.client import (
     parse_json_reply,
 )
 from app.llm.credentials import CredentialAccess
+from app.schemas.ai_settings import ModelInfo
 from app.services.interactions import estimate_cost
 
 ENV = (
@@ -36,6 +38,8 @@ ENV = (
     "LLM_TUTOR_MODEL",
     "OPENROUTER_API_KEY",
     "OPENROUTER_BASE_URL",
+    "LLM_PRICE_INPUT_PER_MTOK",
+    "LLM_PRICE_OUTPUT_PER_MTOK",
 )
 
 
@@ -162,6 +166,22 @@ def test_an_openrouter_rate_limit_is_a_provider_failure() -> None:
         OpenAICompatProvider(client=client).complete_json(
             model="x/y:free", system="s", messages=[], temperature=0.2
         )
+
+
+def test_only_openrouter_calls_refresh_its_prices(env, monkeypatch) -> None:
+    refreshed: list[str] = []
+    monkeypatch.setattr(
+        openrouter.PRICES, "refresh", lambda base_url: refreshed.append(base_url)
+    )
+    router = LLMRouter(
+        env(OPENROUTER_API_KEY="sk-or-test", LLM_TUTOR_PROVIDER="openrouter"),
+        providers={"ollama": FakeProvider(), "openrouter": FakeProvider()},
+    )
+
+    router.chat_json("sys", [], task="feedback")
+    assert refreshed == []
+    router.chat_json("sys", [], task="tutor")
+    assert refreshed == ["https://openrouter.ai/api/v1"]
 
 
 def test_the_health_check_asks_openrouter_when_the_tutor_uses_it(env) -> None:
@@ -359,3 +379,36 @@ def test_cost_uses_the_price_of_the_model_that_answered(env) -> None:
     local = estimate_cost(settings, 1_000_000, 1_000_000, "qwen2.5:7b")
 
     assert (float(haiku), float(custom), float(local)) == (0.6, 3.0, 0.0)
+
+
+def test_openrouter_prices_come_after_the_configured_ones(env, monkeypatch) -> None:
+    table = openrouter.PriceTable()
+    table.fill(
+        [
+            ModelInfo(
+                id="x/priced", input_price_per_mtok=1.0, output_price_per_mtok=4.0
+            ),
+            ModelInfo(
+                id="gpt-test", input_price_per_mtok=9.0, output_price_per_mtok=9.0
+            ),
+            ModelInfo(
+                id="claude-haiku-5-5",
+                input_price_per_mtok=9.0,
+                output_price_per_mtok=9.0,
+            ),
+        ]
+    )
+    monkeypatch.setattr(openrouter, "PRICES", table)
+    settings = env(
+        LLM_PRICES='{"gpt-test": [1.0, 2.0]}',
+        LLM_PRICE_INPUT_PER_MTOK="0.5",
+        LLM_PRICE_OUTPUT_PER_MTOK="0.5",
+    )
+
+    def cost(model: str) -> float:
+        return float(estimate_cost(settings, 1_000_000, 1_000_000, model))
+
+    assert cost("gpt-test") == 3.0
+    assert cost("claude-haiku-5-5") == 0.6
+    assert cost("x/priced") == 5.0
+    assert cost("x/unknown") == 1.0

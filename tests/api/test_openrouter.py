@@ -2,11 +2,14 @@
 provider standing in for OpenRouter, so no call leaves the machine."""
 
 from collections.abc import Iterator
+from decimal import Decimal
 
+import httpx
 import pytest
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.llm import openrouter
 from app.llm.client import ChatResult, LLMError, LLMRouter, get_llm
 from app.models import InteractionLog, LLMCredential
 from tests.api.helpers import COVERED_QUESTION, ask, classroom, open_conversation
@@ -20,7 +23,7 @@ from tests.api.test_llm_credentials import (
 )
 from tests.api.test_us2_courses import create_course
 from tests.api.test_us7_exercises import MISTAKE, submit
-from tests.fakes import hashed_embedding
+from tests.fakes import FakeCatalog, hashed_embedding
 
 FREE = "meta-llama/llama-3.3-70b-instruct:free"
 REPLY = {
@@ -50,6 +53,22 @@ class RecordingProvider:
 
     def is_reachable(self, model: str) -> bool:
         return True
+
+
+@pytest.fixture(autouse=True)
+def price_list(monkeypatch) -> dict:
+    """OpenRouter's public list, as the fake catalogue has it; `fail` makes it
+    unreachable. A fresh price table for each test."""
+    state = {"fail": False}
+
+    def fetch(base_url, api_key, client=None):
+        if state["fail"]:
+            raise httpx.ConnectError("no route")
+        return list(FakeCatalog.OPENROUTER_MODELS)
+
+    monkeypatch.setattr(openrouter, "fetch_models", fetch)
+    monkeypatch.setattr(openrouter, "PRICES", openrouter.PriceTable())
+    return state
 
 
 @pytest.fixture
@@ -256,3 +275,60 @@ def test_teachers_add_an_openrouter_key_only_if_allowed(client, admin, teacher) 
     )
     assert added.status_code == 201, added.text
     assert added.json()["provider"] == "openrouter"
+
+
+# --- US3: costs come out right without setting prices -------------------------------
+
+
+def test_costs_follow_openrouters_prices_and_free_models_cost_nothing(
+    client, db, teacher, student, use_openrouter
+) -> None:
+    # The recording provider reports 1000 input and 200 output tokens per call.
+    use_openrouter(
+        LLM_TUTOR_PROVIDER="openrouter",
+        LLM_TUTOR_MODEL=PRICED,
+        LLM_FEEDBACK_PROVIDER="openrouter",
+        LLM_FEEDBACK_MODEL=FREE,
+    )
+    room = classroom(client, teacher, student)
+    conversation = open_conversation(client, student, room.course_id)
+
+    ask(client, student, room.course_id, conversation["id"], COVERED_QUESTION)
+    submit(client, student, room.course_id)
+
+    costs = {
+        log.model: log.estimated_cost_usd
+        for log in db.scalars(
+            select(InteractionLog).where(InteractionLog.course_id == room.course_id)
+        )
+    }
+    # 1000 × 0.04 + 200 × 0.10 per million tokens.
+    assert costs == {PRICED: Decimal("0.000060"), FREE: Decimal("0")}
+    usage = client.get(
+        f"/v1/teacher/courses/{room.course_id}/ai-usage", headers=teacher.headers
+    ).json()
+    tasks = {t["task"]: t for t in usage["windows"][0]["tasks"]}
+    assert tasks["tutor"]["estimated_cost_usd"] == 0.00006
+    assert tasks["feedback"]["estimated_cost_usd"] == 0
+
+
+def test_without_openrouters_list_the_fallback_prices_apply(
+    client, db, teacher, student, use_openrouter, price_list
+) -> None:
+    price_list["fail"] = True
+    use_openrouter(
+        LLM_TUTOR_PROVIDER="openrouter",
+        LLM_TUTOR_MODEL=PRICED,
+        LLM_PRICE_INPUT_PER_MTOK="1",
+        LLM_PRICE_OUTPUT_PER_MTOK="1",
+    )
+    room = classroom(client, teacher, student)
+    conversation = open_conversation(client, student, room.course_id)
+
+    response = ask(
+        client, student, room.course_id, conversation["id"], COVERED_QUESTION
+    )
+
+    assert response.status_code == 201, response.text
+    [log] = chat_logs(db, room.course_id)
+    assert log.estimated_cost_usd == Decimal("0.001200")
