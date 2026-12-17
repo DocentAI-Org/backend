@@ -40,6 +40,7 @@ ENV = (
     "OPENROUTER_BASE_URL",
     "LLM_PRICE_INPUT_PER_MTOK",
     "LLM_PRICE_OUTPUT_PER_MTOK",
+    "LLM_EMBEDDING_MODEL",
 )
 
 
@@ -182,6 +183,43 @@ def test_only_openrouter_calls_refresh_its_prices(env, monkeypatch) -> None:
     assert refreshed == []
     router.chat_json("sys", [], task="tutor")
     assert refreshed == ["https://openrouter.ai/api/v1"]
+
+
+class FakeEmbedder:
+    def __init__(self, size: int = 1024) -> None:
+        self.size, self.calls = size, []
+
+    def embed(self, model: str, texts: list[str], dimensions: int | None) -> list:
+        self.calls.append((model, texts, dimensions))
+        return [[0.1] * self.size for _ in texts]
+
+
+def test_embeddings_go_through_openrouter_without_dimensions(env) -> None:
+    openrouter_embedder, ollama = FakeEmbedder(), FakeEmbedder()
+    router = LLMRouter(
+        env(
+            OPENROUTER_API_KEY="sk-or-test",
+            LLM_EMBEDDING_PROVIDER="openrouter",
+            LLM_EMBEDDING_MODEL="baai/bge-m3",
+        ),
+        providers={"openrouter": openrouter_embedder, "ollama": ollama},
+    )
+
+    vectors = router.embed(["uno", "dos"])
+
+    assert len(vectors) == 2 and len(vectors[0]) == 1024
+    assert openrouter_embedder.calls == [("baai/bge-m3", ["uno", "dos"], None)]
+    assert ollama.calls == []
+
+
+def test_openrouter_vectors_of_another_size_are_refused(env) -> None:
+    router = LLMRouter(
+        env(OPENROUTER_API_KEY="sk-or-test", LLM_EMBEDDING_PROVIDER="openrouter"),
+        providers={"openrouter": FakeEmbedder(size=768)},
+    )
+
+    with pytest.raises(LLMError, match="1024"):
+        router.embed(["uno"])
 
 
 def test_the_health_check_asks_openrouter_when_the_tutor_uses_it(env) -> None:

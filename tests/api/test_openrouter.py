@@ -332,3 +332,30 @@ def test_without_openrouters_list_the_fallback_prices_apply(
     assert response.status_code == 201, response.text
     [log] = chat_logs(db, room.course_id)
     assert log.estimated_cost_usd == Decimal("0.001200")
+
+
+# --- US4: material is processed without Ollama --------------------------------------
+
+
+def test_material_is_embedded_through_openrouter_and_retrieved(
+    client, teacher, student, providers, use_openrouter
+) -> None:
+    use_openrouter(
+        LLM_PROVIDER="openrouter",
+        LLM_MODEL=FREE,
+        LLM_EMBEDDING_PROVIDER="openrouter",
+        LLM_EMBEDDING_MODEL="baai/bge-m3",
+    )
+    room = classroom(client, teacher, student)
+    conversation = open_conversation(client, student, room.course_id)
+
+    response = ask(
+        client, student, room.course_id, conversation["id"], COVERED_QUESTION
+    )
+
+    embedded = providers["openrouter"].embeds
+    assert embedded and {model for model, _, _ in embedded} == {"baai/bge-m3"}
+    assert {dimensions for _, _, dimensions in embedded} == {None}
+    assert providers["ollama"].embeds == [] and providers["ollama"].chats == []
+    assert response.status_code == 201, response.text
+    assert response.json()["tutor_message"]["citations"]
