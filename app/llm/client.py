@@ -1,9 +1,10 @@
 """Single entry point for chat and embedding calls (AGENTS.md V, research R1), with a
-provider and model per task (specs/014): Ollama, OpenAI-compatible APIs, Anthropic."""
+provider and model per task (specs/014): Ollama, OpenAI-compatible APIs, Anthropic and
+OpenRouter (specs/026)."""
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any, Protocol
 
@@ -11,6 +12,7 @@ import anthropic
 from openai import OpenAI, OpenAIError
 
 from app.core.config import Effort, Provider, Route, Settings, Task, get_settings
+from app.llm import openrouter
 from app.llm.credentials import CredentialAccess
 
 # A valid JSON escape, or a lone backslash: models write LaTeX (\sqrt, \() unescaped.
@@ -105,8 +107,10 @@ class ChatProvider(Protocol):
 class OpenAICompatProvider:
     """Ollama, OpenAI or any OpenAI-compatible API (Mistral, vLLM...)."""
 
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, extra_body: dict[str, Any] | None = None) -> None:
         self._client = client
+        # Fields the API takes beyond OpenAI's (OpenRouter's provider preferences).
+        self._extra = {"extra_body": extra_body} if extra_body else {}
 
     def complete_json(
         self,
@@ -119,7 +123,8 @@ class OpenAICompatProvider:
         max_tokens: int | None = None,
     ) -> ChatResult:
         # `effort` is Anthropic's; these models get the temperature instead.
-        extra = {"max_tokens": max_tokens} if max_tokens else {}
+        extra: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens else {}
+        extra.update(self._extra)
         try:
             response = self._client.chat.completions.create(
                 model=model,
@@ -141,7 +146,8 @@ class OpenAICompatProvider:
         )
 
     def embed(self, model: str, texts: list[str], dimensions: int | None) -> list:
-        extra = {"dimensions": dimensions} if dimensions else {}
+        extra: dict[str, Any] = {"dimensions": dimensions} if dimensions else {}
+        extra.update(self._extra)
         try:
             response = self._client.embeddings.create(model=model, input=texts, **extra)
         except OpenAIError as exc:
@@ -220,6 +226,9 @@ class AnthropicProvider:
             return False
 
 
+_OPENROUTER_PRIVACY = {"provider": {"data_collection": "deny"}}
+
+
 def _provider(
     settings: Settings, name: Provider, credential: CredentialAccess | None = None
 ) -> Any:
@@ -233,7 +242,14 @@ def _provider(
         return AnthropicProvider(
             client, settings.llm_max_tokens, settings.llm_anthropic_fallbacks
         )
-    if credential:
+    if name == "openrouter":
+        base_url = settings.openrouter_base_url
+        api_key = credential.api_key if credential else settings.openrouter_api_key
+        # Without one the SDK would send OPENAI_API_KEY to OpenRouter: a course may
+        # still name a server OpenRouter model the server no longer has a key for.
+        if not api_key:
+            raise LLMError("OPENROUTER_API_KEY is not set.")
+    elif credential:
         base_url, api_key = (
             credential.base_url or settings.openai_base_url,
             credential.api_key,
@@ -248,6 +264,9 @@ def _provider(
         timeout=settings.llm_timeout_seconds,
         max_retries=1,
     )
+    if name == "openrouter":
+        # Students' messages are not kept or trained on upstream (specs/026 FR-010).
+        return OpenAICompatProvider(client, _OPENROUTER_PRIVACY)
     return OpenAICompatProvider(client)
 
 
@@ -282,7 +301,11 @@ class LLMRouter:
     ) -> ChatResult:
         """`route` is the course's (specs/019); otherwise the server's for the task."""
         route = route or self._settings.route(task)
-        return self._get(route.provider, route.credential).complete_json(
+        provider = self._get(route.provider, route.credential)
+        if route.provider == "openrouter":
+            # The interaction log costs the call with these (specs/026).
+            openrouter.PRICES.refresh(self._settings.openrouter_base_url)
+        result = provider.complete_json(
             model=route.model,
             system=system,
             messages=messages,
@@ -290,6 +313,11 @@ class LLMRouter:
             effort=route.effort,
             max_tokens=route.max_tokens,
         )
+        if route.provider == "openrouter":
+            # It may answer with another name (a dated slug, without ":free"): the log
+            # and its cost keep the model chosen (specs/026).
+            result = replace(result, model=route.model)
+        return result
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:

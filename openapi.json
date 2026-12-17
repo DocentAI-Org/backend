@@ -13044,7 +13044,8 @@
             "enum": [
               "openai",
               "anthropic",
-              "openai_compatible"
+              "openai_compatible",
+              "openrouter"
             ],
             "title": "Provider"
           },
@@ -13117,7 +13118,8 @@
             "enum": [
               "openai",
               "anthropic",
-              "openai_compatible"
+              "openai_compatible",
+              "openrouter"
             ],
             "title": "Provider"
           },
@@ -13140,7 +13142,7 @@
               }
             ],
             "title": "Base Url",
-            "description": "Required for an OpenAI-compatible API."
+            "description": "Required for an OpenAI-compatible API; none for OpenRouter."
           },
           "api_key": {
             "type": "string",
@@ -14265,7 +14267,8 @@
             "enum": [
               "ollama",
               "openai",
-              "anthropic"
+              "anthropic",
+              "openrouter"
             ],
             "title": "Provider"
           },
@@ -14391,6 +14394,35 @@
               }
             ],
             "title": "Family"
+          },
+          "input_price_per_mtok": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Price Per Mtok",
+            "description": "USD per million input tokens; null: unknown."
+          },
+          "output_price_per_mtok": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Price Per Mtok",
+            "description": "USD per million output tokens; null: unknown."
+          },
+          "free": {
+            "type": "boolean",
+            "title": "Free",
+            "default": false
           }
         },
         "type": "object",
@@ -14406,7 +14438,8 @@
             "enum": [
               "ollama",
               "openai",
-              "anthropic"
+              "anthropic",
+              "openrouter"
             ],
             "title": "Provider"
           },
@@ -16176,7 +16209,8 @@
             "enum": [
               "ollama",
               "openai",
-              "anthropic"
+              "anthropic",
+              "openrouter"
             ],
             "title": "Provider"
           },
@@ -16473,7 +16507,8 @@
             "enum": [
               "ollama",
               "openai",
-              "anthropic"
+              "anthropic",
+              "openrouter"
             ],
             "title": "Provider"
           },

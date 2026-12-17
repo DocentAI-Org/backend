@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.types import InteractionKind, Outcome
+from app.llm import openrouter
 from app.models import InteractionLog
 
 
@@ -22,7 +23,8 @@ def student_ref(settings: Settings, student_id: uuid.UUID | str) -> str:
 
 
 # Anthropic list prices (USD per million tokens, input and output), 2026-10;
-# LLM_PRICES overrides them and adds other models (specs/014).
+# LLM_PRICES overrides them and adds other models (specs/014). OpenRouter models are
+# priced from its own list (specs/026).
 KNOWN_PRICES: dict[str, tuple[float, float]] = {
     "claude-fable-5-1": (10.0, 50.0),
     "claude-opus-5-5": (4.0, 20.0),
@@ -34,9 +36,12 @@ KNOWN_PRICES: dict[str, tuple[float, float]] = {
 def estimate_cost(
     settings: Settings, input_tokens: int, output_tokens: int, model: str | None = None
 ) -> Decimal:
-    price_in, price_out = {**KNOWN_PRICES, **settings.llm_prices}.get(
-        model or "",
-        (settings.llm_price_input_per_mtok, settings.llm_price_output_per_mtok),
+    name = model or ""
+    price_in, price_out = (
+        settings.llm_prices.get(name)
+        or KNOWN_PRICES.get(name)
+        or openrouter.PRICES.get(name)
+        or (settings.llm_price_input_per_mtok, settings.llm_price_output_per_mtok)
     )
     return (
         Decimal(str(price_in)) * input_tokens + Decimal(str(price_out)) * output_tokens

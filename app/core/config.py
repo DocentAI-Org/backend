@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple, get_args
 
 from pydantic import AliasChoices, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 if TYPE_CHECKING:
     from app.llm.credentials import CredentialAccess
 
-Provider = Literal["ollama", "openai", "anthropic"]
+Provider = Literal["ollama", "openai", "anthropic", "openrouter"]
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 # What the model is asked to do (specs/014); each can have its own provider and model.
 Task = Literal["tutor", "feedback", "review", "questions"]
@@ -80,6 +80,9 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None
+    # Required when any task or the embeddings use OpenRouter (specs/026).
+    openrouter_api_key: str | None = None
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
     # Fernet key that encrypts the keys admins and teachers add in the app (specs/019);
     # without it, no key can be stored.
     llm_credentials_key: str | None = None
@@ -87,7 +90,7 @@ class Settings(BaseSettings):
     llm_anthropic_fallbacks: str = "default"
     llm_max_tokens: int = 16000
     # Anthropic has no embeddings API (specs/014).
-    llm_embedding_provider: Literal["ollama", "openai"] = "ollama"
+    llm_embedding_provider: Literal["ollama", "openai", "openrouter"] = "ollama"
     llm_embedding_model: str = "bge-m3"
     embedding_dimensions: int = 1024
     llm_timeout_seconds: float = 60.0
@@ -149,6 +152,17 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"{', '.join(unset)} must be set in the {self.environment} environment"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _openrouter_has_its_key(self) -> "Settings":
+        providers = {
+            self.llm_provider,
+            self.llm_embedding_provider,
+            *(getattr(self, f"llm_{task}_provider") for task in get_args(Task)),
+        }
+        if "openrouter" in providers and not self.openrouter_api_key:
+            raise ValueError("OPENROUTER_API_KEY must be set to use OpenRouter")
         return self
 
     def route(self, task: Task) -> Route:

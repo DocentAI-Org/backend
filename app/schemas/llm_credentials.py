@@ -14,7 +14,8 @@ class CredentialCreate(BaseModel):
     provider: CredentialProvider
     label: str = Field(min_length=1, max_length=80)
     base_url: HttpUrl | None = Field(
-        default=None, description="Required for an OpenAI-compatible API."
+        default=None,
+        description="Required for an OpenAI-compatible API; none for OpenRouter.",
     )
     api_key: SecretStr = Field(min_length=8, max_length=500)
 
@@ -22,6 +23,9 @@ class CredentialCreate(BaseModel):
     def address(self) -> "CredentialCreate":
         if self.provider == "openai_compatible" and self.base_url is None:
             raise ValueError("An OpenAI-compatible API needs its base_url.")
+        # OpenRouter keys use the server's OPENROUTER_BASE_URL (specs/026).
+        if self.provider == "openrouter" and self.base_url is not None:
+            raise ValueError("An OpenRouter key takes no base_url.")
         return self
 
 

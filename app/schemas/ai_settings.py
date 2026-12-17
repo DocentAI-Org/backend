@@ -153,6 +153,14 @@ class ModelInfo(BaseModel):
     size_bytes: int | None = None
     parameter_size: str | None = None
     family: str | None = None
+    # OpenRouter's list says each model's price (specs/026); null elsewhere.
+    input_price_per_mtok: float | None = Field(
+        default=None, description="USD per million input tokens; null: unknown."
+    )
+    output_price_per_mtok: float | None = Field(
+        default=None, description="USD per million output tokens; null: unknown."
+    )
+    free: bool = False
 
 
 class ModelSource(BaseModel):
