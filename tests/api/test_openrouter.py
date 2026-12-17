@@ -22,6 +22,7 @@ from tests.api.test_llm_credentials import (
     sources,
 )
 from tests.api.test_us2_courses import create_course
+from tests.api.test_us3_material import MARKDOWN, upload
 from tests.api.test_us7_exercises import MISTAKE, submit
 from tests.fakes import FakeCatalog, hashed_embedding
 
@@ -40,6 +41,7 @@ class RecordingProvider:
         self.chats: list[dict] = []
         self.embeds: list[tuple[str, list[str], int | None]] = []
         self.fail = False
+        self.size = 1024
 
     def complete_json(self, **kwargs) -> ChatResult:
         self.chats.append(kwargs)
@@ -49,7 +51,7 @@ class RecordingProvider:
 
     def embed(self, model: str, texts: list[str], dimensions: int | None) -> list:
         self.embeds.append((model, texts, dimensions))
-        return [hashed_embedding(t) for t in texts]
+        return [hashed_embedding(t)[: self.size] for t in texts]
 
     def is_reachable(self, model: str) -> bool:
         return True
@@ -182,12 +184,8 @@ def test_the_servers_openrouter_models_are_listed_with_prices(
     client, admin, teacher, catalog
 ) -> None:
     course = create_course(client, teacher)
-    assert "openrouter" not in {
-        s["provider"]
-        for s in client.get("/v1/admin/ai-models", headers=admin.headers).json()[
-            "sources"
-        ]
-    }
+    # Without the server key the catalogue has no OpenRouter source: unit test
+    # test_the_catalogue_offers_openrouter_only_with_the_servers_key.
     catalog.offer_openrouter()
 
     for path, user in (
@@ -359,3 +357,50 @@ def test_material_is_embedded_through_openrouter_and_retrieved(
     assert providers["ollama"].embeds == [] and providers["ollama"].chats == []
     assert response.status_code == 201, response.text
     assert response.json()["tutor_message"]["citations"]
+
+
+def test_an_openrouter_key_takes_no_address(client, db, admin) -> None:
+    response = client.post(
+        ADMIN,
+        headers=admin.headers,
+        json={**OPENROUTER, "base_url": "https://elsewhere.example/v1"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert db.scalar(select(LLMCredential.id)) is None
+
+
+def test_configured_prices_win_over_openrouters(
+    client, db, teacher, student, use_openrouter
+) -> None:
+    use_openrouter(
+        LLM_TUTOR_PROVIDER="openrouter",
+        LLM_TUTOR_MODEL=PRICED,
+        LLM_PRICES=f'{{"{PRICED}": [1.0, 1.0]}}',
+    )
+    room = classroom(client, teacher, student)
+    conversation = open_conversation(client, student, room.course_id)
+
+    ask(client, student, room.course_id, conversation["id"], COVERED_QUESTION)
+
+    [log] = chat_logs(db, room.course_id)
+    assert log.estimated_cost_usd == Decimal("0.001200")
+
+
+def test_openrouter_vectors_of_another_size_fail_the_document(
+    client, teacher, providers, use_openrouter
+) -> None:
+    use_openrouter(LLM_EMBEDDING_PROVIDER="openrouter")
+    providers["openrouter"].size = 768
+    course = create_course(client, teacher)
+
+    accepted = upload(client, teacher, course["id"], "e.md", MARKDOWN).json()
+    document = client.get(
+        f"/v1/teacher/courses/{course['id']}/documents/{accepted['id']}",
+        headers=teacher.headers,
+    ).json()
+
+    assert document["processing_status"] == "error"
+    assert document["error_reason"] == "processing_failed"
+    assert document["fragment_count"] == 0

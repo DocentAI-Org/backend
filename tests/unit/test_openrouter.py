@@ -111,6 +111,7 @@ def test_a_key_check_without_network_is_unreachable() -> None:
 
 
 def settings(**values) -> Settings:
+    # pydantic-settings' _env_file is not in the generated signature.
     return Settings(_env_file=None, **values)  # pyright: ignore[reportCallIssue]
 
 

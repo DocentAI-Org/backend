@@ -222,6 +222,28 @@ def test_openrouter_vectors_of_another_size_are_refused(env) -> None:
         router.embed(["uno"])
 
 
+def test_an_openrouter_call_is_logged_under_the_model_chosen(env) -> None:
+    class Renaming(FakeProvider):
+        """OpenRouter may answer with another name (a dated slug, no ":free")."""
+
+        def complete_json(self, **kwargs) -> ChatResult:
+            super().complete_json(**kwargs)
+            return ChatResult({"ok": True}, "meta-llama/llama-3.3-70b-instruct", 1, 1)
+
+    router = LLMRouter(
+        env(
+            OPENROUTER_API_KEY="sk-or-test",
+            LLM_TUTOR_PROVIDER="openrouter",
+            LLM_TUTOR_MODEL="meta-llama/llama-3.3-70b-instruct:free",
+        ),
+        providers={"openrouter": Renaming()},
+    )
+
+    result = router.chat_json("sys", [])
+
+    assert result.model == "meta-llama/llama-3.3-70b-instruct:free"
+
+
 def test_the_health_check_asks_openrouter_when_the_tutor_uses_it(env) -> None:
     ollama, openrouter = FakeProvider(), FakeProvider()
     openrouter.reachable = False
