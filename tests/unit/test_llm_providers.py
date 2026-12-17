@@ -528,3 +528,23 @@ def test_openrouter_prices_come_after_the_configured_ones(env, monkeypatch) -> N
     assert cost("claude-haiku-5-5") == 0.6
     assert cost("x/priced") == 5.0
     assert cost("x/unknown") == 1.0
+
+
+def _embedding_answer(*items: tuple[int | None, float]):
+    data = [SimpleNamespace(index=i, embedding=[v]) for i, v in items]
+    return SimpleNamespace(
+        embeddings=SimpleNamespace(create=lambda **kwargs: SimpleNamespace(data=data))
+    )
+
+
+def test_embeddings_follow_the_index_when_the_api_gives_it() -> None:
+    provider = OpenAICompatProvider(_embedding_answer((1, 0.2), (0, 0.1)))
+
+    assert provider.embed("e", ["uno", "dos"], None) == [[0.1], [0.2]]
+
+
+def test_embeddings_keep_their_order_when_the_api_gives_no_index() -> None:
+    # Some OpenAI-compatible APIs (Gemini's) leave the index out (spec 027).
+    provider = OpenAICompatProvider(_embedding_answer((None, 0.1), (None, 0.2)))
+
+    assert provider.embed("e", ["uno", "dos"], None) == [[0.1], [0.2]]
