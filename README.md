@@ -193,6 +193,15 @@ docker run --rm -p 8000:8000 --env-file .env -e GIT_COMMIT=$(git rev-parse HEAD)
    | `LLM_PROVIDER`, `LLM_MODEL` | `openrouter` and a model, e.g. a `:free` one |
    | `LLM_EMBEDDING_PROVIDER`, `LLM_EMBEDDING_MODEL` | `openrouter` and `baai/bge-m3` |
 
+   Embeddings are never free on OpenRouter: `baai/bge-m3` needs credit on the account. Until
+   there is some, staging may use Gemini's free embeddings instead, without code changes:
+   `LLM_EMBEDDING_PROVIDER=openai`, `LLM_EMBEDDING_MODEL=gemini-embedding-001`,
+   `OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai` and
+   `OPENAI_API_KEY` a Google AI Studio key. Its free tier may use what it receives, which is
+   acceptable only for staging's sample data, never for production; and its retrieval is not
+   tuned like `bge-m3`'s. A free chat model can also be rate-limited by its provider for a
+   while: the tutor then answers 503 until it is lifted.
+
 4. **GitHub environment** (Settings → Environments) named like this one, with its
    deployment branch limited to `develop` (staging) or `main` (production), so no other
    branch can use its secrets:
