@@ -13764,6 +13764,26 @@
             "type": "string",
             "title": "Version"
           },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "development",
+              "staging",
+              "production"
+            ],
+            "title": "Environment"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
           "database": {
             "type": "string",
             "enum": [
@@ -13779,6 +13799,14 @@
               "error"
             ],
             "title": "Llm"
+          },
+          "storage": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "title": "Storage"
           }
         },
         "type": "object",
@@ -13786,8 +13814,11 @@
           "status",
           "service",
           "version",
+          "environment",
+          "commit",
           "database",
-          "llm"
+          "llm",
+          "storage"
         ],
         "title": "Health"
       },

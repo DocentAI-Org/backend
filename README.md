@@ -96,7 +96,8 @@ Tests never call a model provider: they use a deterministic fake (`tests/fakes.p
 | `app/llm/` | the only place that talks to a model provider |
 | `app/prompts/es/` | tutor prompts and fixed texts, outside code |
 | `supabase/migrations/` | the database schema, RLS and storage bucket |
-| `scripts/` | OpenAPI export/check, local seed and its data (`seed_data/`) |
+| `scripts/` | OpenAPI export/check, seed and its data (`seed_data/`), first admin, deployment health check |
+| `Dockerfile`, `railway.json`, `.github/workflows/` | the image, its Railway settings, CI, deployment and operations |
 
 ## Changing the model provider
 
@@ -121,6 +122,136 @@ models are built in).
 Embeddings must stay 1024-dimensional (`EMBEDDING_DIMENSIONS`); a different size needs a
 migration and re-processing the material. Re-tune `RETRIEVAL_MIN_SIMILARITY` and
 `RETRIEVAL_MIN_SIMILARITY_EXERCISES` for a new embedding model.
+
+## Deployment
+
+Two environments run in the cloud, each with its own Supabase project, Railway environment and
+GitHub environment of secrets, all in EU regions:
+
+| | staging | production |
+|---|---|---|
+| Deployed from | `develop`, after every merge | `main`, after every release |
+| `ENVIRONMENT` | `staging` | `production` |
+| Sample data | by hand (below) | never: the seed refuses it |
+
+On a push to `develop` or `main`, CI runs its checks; if they pass, its `deploy` job
+(`.github/workflows/deploy.yml`) does this, in order, stopping at the first failure:
+
+1. Applies pending migrations to that environment's Supabase project
+   (`supabase db push`); migrations are never applied by hand.
+2. Deploys the image built from the `Dockerfile` to Railway (`railway up`).
+3. Waits until `/v1/health` reports `ok` and the commit just deployed
+   (`scripts/check_health.py`, up to 5 minutes).
+
+Railway's own check only waits for the new container to answer, so a deployment with a
+wrong setting (database, model or Storage not `ok`) is already serving when step 3 fails
+the run: then roll back (below) and fix the setting.
+
+Deployments to one environment wait for each other; a running one is never cancelled.
+The operations below are not started while a deployment of their environment runs. A run whose commit is no longer the branch's latest
+deploys nothing: the newer commit's own run does. The
+same image runs locally:
+
+```bash
+docker build -t docentai-backend .
+docker run --rm -p 8000:8000 --env-file .env -e GIT_COMMIT=$(git rev-parse HEAD) \
+  -e SUPABASE_URL=http://host.docker.internal:54321 \
+  -e DATABASE_URL=postgresql+psycopg://postgres:postgres@host.docker.internal:54322/postgres \
+  -e OLLAMA_BASE_URL=http://host.docker.internal:11434/v1 docentai-backend
+```
+
+### Setting up an environment (once)
+
+1. **Supabase**: a project in an EU region (Frankfurt). In Authentication → URL
+   Configuration, the site URL and redirect URLs of that environment's frontend. Its
+   **session pooler** connection string (Connect → Session pooler, port 5432) is what
+   Railway and GitHub use: GitHub runners and Railway reach Supabase over IPv4 only, and
+   the direct address is IPv6. The first deployment applies every migration, the Storage
+   bucket included.
+2. **Railway**: in the project, an environment named like this one, with a service whose
+   region is in the EU, deployed from this repository's `Dockerfile` (`railway.json`). A
+   public domain for the service, which Railway assigns on its first deployment. A
+   **workspace token** (Workspace settings → Tokens), shared by both environments for now:
+   Railway gives project tokens, limited to one environment, only to verified accounts.
+   Until then the token in staging's GitHub environment also reaches production (a
+   workflow changed on `develop` could deploy there or read its variables), so production
+   holds no real data until each environment has its own project token; switching needs
+   only the secret and the CLI calls.
+3. **Railway variables** of the service (not sealed, so the operations below can read
+   them):
+
+   | Variable | Value |
+   |---|---|
+   | `ENVIRONMENT` | `staging` or `production` |
+   | `ALLOWED_ORIGINS` | the frontend's URL |
+   | `DATABASE_URL` | the session pooler string, as `postgresql+psycopg://…:5432/postgres` |
+   | `SUPABASE_URL` | the project's URL |
+   | `SUPABASE_SERVICE_ROLE_KEY` | its service role (secret) key |
+   | `SUPABASE_JWT_SECRET` | empty: tokens are verified with the project's keys |
+   | `LOG_PSEUDONYM_SECRET`, `STUDY_EXPORT_SECRET`, `LLM_CREDENTIALS_KEY` | new random values, never reused across environments |
+   | `OPENROUTER_API_KEY` | the server's OpenRouter key |
+   | `LLM_PROVIDER`, `LLM_MODEL` | `openrouter` and a model, e.g. a `:free` one |
+   | `LLM_EMBEDDING_PROVIDER`, `LLM_EMBEDDING_MODEL` | `openrouter` and `baai/bge-m3` |
+
+   Embeddings are never free on OpenRouter: `baai/bge-m3` needs credit on the account. Until
+   there is some, staging may use Gemini's free embeddings instead, without code changes:
+   `LLM_EMBEDDING_PROVIDER=openai`, `LLM_EMBEDDING_MODEL=gemini-embedding-001`,
+   `OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai` and
+   `OPENAI_API_KEY` a Google AI Studio key. Its free tier may use what it receives, which is
+   acceptable only for staging's sample data, never for production; and its retrieval is not
+   tuned like `bge-m3`'s. A free chat model can also be rate-limited by its provider for a
+   while: the tutor then answers 503 until it is lifted.
+
+4. **GitHub environment** (Settings → Environments) named like this one, with its
+   deployment branch limited to `develop` (staging) or `main` (production), so no other
+   branch can use its secrets:
+
+   | Name | Kind | Value |
+   |---|---|---|
+   | `SUPABASE_DB_URL` | secret | the session pooler string, as `postgresql://…:5432/postgres` |
+   | `RAILWAY_API_TOKEN` | secret | the Railway workspace token |
+   | `ADMIN_PASSWORD` | secret | the first admin's initial password |
+   | `SEED_PASSWORD` | secret | staging only: the sample accounts' password |
+   | `RAILWAY_PROJECT_ID` | variable | the Railway project's ID (Project settings → General) |
+   | `RAILWAY_SERVICE` | variable | the Railway service's name |
+   | `BACKEND_URL` | variable | the service's public URL |
+   | `ADMIN_EMAIL` | variable | the first admin's email |
+
+5. **First admin**: Actions → Operations → Run workflow, from the environment's branch,
+   with `first-admin`. It creates one admin with `ADMIN_EMAIL` and `ADMIN_PASSWORD`; that
+   admin creates teachers and students in the app and changes the password. If a run
+   stops halfway, the account is left as a student and later runs refuse it: delete it in
+   Supabase (Authentication → Users) and run again.
+6. **Sample data** (staging only): the same workflow with `seed` (or `seed-reset`, which
+   builds it again, e.g. after a run stopped by the model provider's daily limit). Every
+   sample account it creates gets `SEED_PASSWORD` (existing ones keep theirs), the sample
+   admin `admin@docentai.local` included: share it only with people who may act as admin
+   on staging.
+
+No secret value goes in this repository, the image or a log.
+
+### Deploying by hand
+
+Only when the workflow cannot run (a first setup, or the workflow itself broken), and only
+from an up-to-date `develop` or `main`: the migrations applied are the committed ones, as
+the workflow would apply them. With the environment's values in the shell
+(`RAILWAY_API_TOKEN` among them):
+
+```bash
+supabase db push --db-url "$SUPABASE_DB_URL"
+git rev-parse HEAD > BUILD_COMMIT
+npx @railway/cli@5.90.4 up --ci --project "$RAILWAY_PROJECT_ID" --environment staging --service "$RAILWAY_SERVICE"
+rm BUILD_COMMIT
+uv run python scripts/check_health.py "$BACKEND_URL" "$(git rev-parse HEAD)"
+```
+
+### Rolling back
+
+- **The backend**: in Railway, the service's Deployments, the last good one → Redeploy. It
+  serves again in a minute or two; `/v1/health` shows its commit.
+- **A migration** is never undone by hand: a new migration reverses it, through a pull
+  request like any other change. Roll the backend back first if the new code needs the
+  migration.
 
 ## Use of Generative AI
 

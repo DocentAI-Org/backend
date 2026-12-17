@@ -1,0 +1,73 @@
+# Started by hand (spec 027): the sample data on staging, or the first admin of an
+# environment. Run it from the environment's branch (develop for staging, main for
+# production); the scripts get the server's settings from that Railway environment and
+# their passwords from the GitHub environment's secrets. Never run on deploy.
+name: Operations
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment
+        required: true
+        type: choice
+        options: [staging, production]
+      task:
+        description: "seed (staging only), seed-reset (builds the sample data again) or first-admin"
+        required: true
+        type: choice
+        options: [seed, seed-reset, first-admin]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    # Its own group: in the deployments' group a queued operation would cancel a
+    # deployment waiting its turn. Not started while a deployment runs (README).
+    concurrency:
+      group: ops-${{ inputs.environment }}
+      cancel-in-progress: false
+    # A workspace token reaches every environment: each call names this one.
+    env:
+      TASK: ${{ inputs.task }}
+      ENVIRONMENT_NAME: ${{ inputs.environment }}
+      RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
+      RAILWAY_PROJECT_ID: ${{ vars.RAILWAY_PROJECT_ID }}
+      RAILWAY_SERVICE: ${{ vars.RAILWAY_SERVICE }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the environment's secrets and variables
+        run: |
+          missing=""
+          for name in RAILWAY_API_TOKEN RAILWAY_PROJECT_ID RAILWAY_SERVICE; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing in the $ENVIRONMENT_NAME environment:$missing"
+            exit 1
+          fi
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked --no-dev
+      # The seed refuses production by itself (ENVIRONMENT from Railway).
+      - name: Seed the sample data
+        if: inputs.task != 'first-admin'
+        env:
+          SEED_PASSWORD: ${{ secrets.SEED_PASSWORD }}
+        run: |
+          args=""
+          [ "$TASK" = "seed-reset" ] && args="--reset"
+          npx --yes @railway/cli@5.90.4 run --project "$RAILWAY_PROJECT_ID" \
+            --environment "$ENVIRONMENT_NAME" --service "$RAILWAY_SERVICE" -- \
+            uv run --no-dev python scripts/seed_dev.py $args
+      - name: Create the first admin
+        if: inputs.task == 'first-admin'
+        env:
+          ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: |
+          npx --yes @railway/cli@5.90.4 run --project "$RAILWAY_PROJECT_ID" \
+            --environment "$ENVIRONMENT_NAME" --service "$RAILWAY_SERVICE" -- \
+            uv run --no-dev python scripts/create_admin.py

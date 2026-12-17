@@ -23,6 +23,8 @@ class StorageClient(Protocol):
 
     def signed_url(self, path: str, ttl_seconds: int) -> tuple[str, datetime]: ...
 
+    def is_reachable(self) -> bool: ...
+
 
 class SupabaseStorage:
     def __init__(self, settings: Settings) -> None:
@@ -82,6 +84,19 @@ class SupabaseStorage:
         return f"{self._base}{signed_path}", datetime.now(UTC) + timedelta(
             seconds=ttl_seconds
         )
+
+    def is_reachable(self) -> bool:
+        """Whether the bucket answers with the server's key (spec 027, health)."""
+        try:
+            response = httpx.request(
+                "GET",
+                f"{self._base}/bucket/{self._bucket}",
+                headers=self._headers,
+                timeout=3,
+            )
+        except httpx.HTTPError:
+            return False
+        return response.status_code == 200
 
 
 @lru_cache

@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple, get_args
 
 from pydantic import AliasChoices, Field, model_validator
@@ -32,9 +33,15 @@ _DEFAULT_SECRETS = {
 }
 
 
+# Written by the deployment with the commit it uploads (spec 027, research R5).
+BUILD_COMMIT_FILE = Path(__file__).resolve().parents[2] / "BUILD_COMMIT"
+
+
 class Settings(BaseSettings):
     # Anything but "development" refuses to start with the local default secrets.
-    environment: Literal["development", "production"] = "development"
+    environment: Literal["development", "staging", "production"] = "development"
+    # The commit of the running code; BUILD_COMMIT_FILE when unset (spec 027).
+    git_commit: str | None = None
     app_name: str = "DocentAI API"
     app_version: str = "0.1.0"
     allowed_origins: str = "http://localhost:3000"
@@ -137,6 +144,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         populate_by_name=True,
+        # A refusal reaches the deployment's logs: never print the values (spec 027).
+        hide_input_in_errors=True,
     )
 
     @model_validator(mode="after")
@@ -180,6 +189,15 @@ class Settings(BaseSettings):
             for origin in self.allowed_origins.split(",")
             if origin.strip()
         ]
+
+    @property
+    def running_commit(self) -> str | None:
+        if self.git_commit:
+            return self.git_commit
+        if not BUILD_COMMIT_FILE.is_file():
+            return None
+        lines = BUILD_COMMIT_FILE.read_text().splitlines()
+        return (lines[0].strip() if lines else "") or None
 
     @property
     def max_upload_bytes(self) -> int:
