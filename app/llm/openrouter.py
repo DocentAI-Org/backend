@@ -1,6 +1,9 @@
-"""OpenRouter's model list, with each model's price, and its key check (specs/026).
-Chat and embeddings go through the OpenAI-compatible client (`app.llm.client`)."""
+"""OpenRouter's model list, with each model's price, its key check and the prices the
+interaction log costs its models with (specs/026). Chat and embeddings go through the
+OpenAI-compatible client (`app.llm.client`)."""
 
+import time
+from collections.abc import Callable, Iterable
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
@@ -73,3 +76,43 @@ def check_key(
     if response.status_code in (401, 403):
         return "rejected"
     return "ok" if response.is_success else "unreachable"
+
+
+class PriceTable:
+    """USD per million tokens by OpenRouter model, from its public list. Read without
+    network; refreshed before OpenRouter calls once it is an hour old."""
+
+    FRESH_SECONDS = 3600.0
+    RETRY_SECONDS = 60.0
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._prices: dict[str, tuple[float, float]] = {}
+        self._next_fetch = 0.0
+
+    def fill(self, models: Iterable[ModelInfo]) -> None:
+        self._prices.update(
+            {
+                m.id: (m.input_price_per_mtok, m.output_price_per_mtok)
+                for m in models
+                if m.input_price_per_mtok is not None
+                and m.output_price_per_mtok is not None
+            }
+        )
+        self._next_fetch = self._clock() + self.FRESH_SECONDS
+
+    def refresh(self, base_url: str) -> None:
+        if self._clock() < self._next_fetch:
+            return
+        try:
+            # Called through the module, so tests can replace it.
+            self.fill(fetch_models(base_url, None))
+        except (httpx.HTTPError, ValueError, KeyError):
+            # Kept as they were; asked again in a minute, not on every call.
+            self._next_fetch = self._clock() + self.RETRY_SECONDS
+
+    def get(self, model: str) -> tuple[float, float] | None:
+        return self._prices.get(model)
+
+
+PRICES = PriceTable()

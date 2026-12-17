@@ -89,15 +89,19 @@ def _anthropic(settings: Settings) -> list[ModelInfo]:
     return _anthropic_models(settings.anthropic_api_key)
 
 
+def _openrouter_models(settings: Settings, api_key: str | None) -> list[ModelInfo]:
+    models = openrouter.fetch_models(settings.openrouter_base_url, api_key)
+    openrouter.PRICES.fill(models)
+    return models
+
+
 def _openrouter(settings: Settings) -> list[ModelInfo]:
-    return openrouter.fetch_models(
-        settings.openrouter_base_url, settings.openrouter_api_key
-    )
+    return _openrouter_models(settings, settings.openrouter_api_key)
 
 
 def _credential_models(credential: CredentialAccess, settings: Settings) -> list:
     if credential.provider == "openrouter":
-        return openrouter.fetch_models(settings.openrouter_base_url, credential.api_key)
+        return _openrouter_models(settings, credential.api_key)
     if credential.provider == "anthropic":
         return _anthropic_models(credential.api_key)
     return _openai_models(

@@ -12,6 +12,7 @@ import anthropic
 from openai import OpenAI, OpenAIError
 
 from app.core.config import Effort, Provider, Route, Settings, Task, get_settings
+from app.llm import openrouter
 from app.llm.credentials import CredentialAccess
 
 # A valid JSON escape, or a lone backslash: models write LaTeX (\sqrt, \() unescaped.
@@ -286,6 +287,9 @@ class LLMRouter:
     ) -> ChatResult:
         """`route` is the course's (specs/019); otherwise the server's for the task."""
         route = route or self._settings.route(task)
+        if route.provider == "openrouter":
+            # The interaction log costs the call with these (specs/026).
+            openrouter.PRICES.refresh(self._settings.openrouter_base_url)
         return self._get(route.provider, route.credential).complete_json(
             model=route.model,
             system=system,
