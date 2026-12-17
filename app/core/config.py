@@ -144,6 +144,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         populate_by_name=True,
+        # A refusal reaches the deployment's logs: never print the values (spec 027).
+        hide_input_in_errors=True,
     )
 
     @model_validator(mode="after")
