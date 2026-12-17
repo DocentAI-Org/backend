@@ -25,6 +25,9 @@ COPY pyproject.toml BUILD_COMMIT* ./
 RUN useradd --system --no-create-home docentai
 USER docentai
 
-# Railway sets PORT; uvicorn reads WEB_CONCURRENCY for its workers.
+# Railway sets PORT; uvicorn reads WEB_CONCURRENCY for its workers. No access log:
+# request paths carry ids, and client addresses are personal data (AGENTS.md VI).
+# Forwarded headers only give redirects Railway's https scheme; the app never reads the
+# client's address.
 EXPOSE 8000
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --proxy-headers --forwarded-allow-ips '*'"]
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --no-access-log --proxy-headers --forwarded-allow-ips '*'"]
