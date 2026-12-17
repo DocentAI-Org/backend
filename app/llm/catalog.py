@@ -134,7 +134,14 @@ class ModelCatalog:
         }
         try:
             models = fetch[provider](self._settings)
-        except (httpx.HTTPError, OpenAIError, anthropic.AnthropicError, KeyError):
+        # ValueError: a reply that is not a model list (OpenRouter, specs/026).
+        except (
+            httpx.HTTPError,
+            OpenAIError,
+            anthropic.AnthropicError,
+            KeyError,
+            ValueError,
+        ):
             return ModelSource(
                 provider=provider, label=LABELS[provider], reachable=False, models=[]
             )
@@ -182,7 +189,7 @@ class ModelCatalog:
             return cached[1]
         try:
             models = _credential_models(credential, self._settings)
-        except (httpx.HTTPError, OpenAIError, anthropic.AnthropicError):
+        except (httpx.HTTPError, OpenAIError, anthropic.AnthropicError, ValueError):
             return ModelSource(
                 provider=credential.provider,
                 label=credential.label,

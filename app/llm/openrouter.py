@@ -29,10 +29,19 @@ def _per_million(value: Any) -> float | None:
     return float(price * _PER_MILLION)
 
 
-def parse_models(payload: dict[str, Any]) -> list[ModelInfo]:
+def parse_models(payload: Any) -> list[ModelInfo]:
+    """Raises ValueError when the reply is not a model list; entries without a usable
+    id are left out."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, list):
+        raise ValueError("OpenRouter's reply is not a model list.")
     models = []
-    for item in payload.get("data", []):
-        pricing = item.get("pricing") or {}
+    for item in data:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            continue
+        pricing = item.get("pricing")
+        if not isinstance(pricing, dict):
+            pricing = {}
         models.append(
             ModelInfo(
                 id=item["id"],
@@ -59,7 +68,8 @@ def _get(
 def fetch_models(
     base_url: str, api_key: str | None, client: httpx.Client | None = None
 ) -> list[ModelInfo]:
-    """The chat models (OpenRouter leaves embedding models out of this list)."""
+    """The chat models (OpenRouter leaves embedding models out of this list). Raises
+    httpx.HTTPError, or ValueError for a reply that is not the list."""
     response = _get(base_url, "models", api_key, client)
     response.raise_for_status()
     return parse_models(response.json())
@@ -107,7 +117,7 @@ class PriceTable:
         try:
             # Called through the module, so tests can replace it.
             self.fill(fetch_models(base_url, None))
-        except (httpx.HTTPError, ValueError, KeyError):
+        except (httpx.HTTPError, ValueError):
             # Kept as they were; asked again in a minute, not on every call.
             self._next_fetch = self._clock() + self.RETRY_SECONDS
 
