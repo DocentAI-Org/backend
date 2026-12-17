@@ -25,9 +25,10 @@ jobs:
   run:
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
-    # The deployments' group: never seed while migrations are applied.
+    # Its own group: in the deployments' group a queued operation would cancel a
+    # deployment waiting its turn. Not started while a deployment runs (README).
     concurrency:
-      group: deploy-${{ inputs.environment }}
+      group: ops-${{ inputs.environment }}
       cancel-in-progress: false
     # A workspace token reaches every environment: each call names this one.
     env:

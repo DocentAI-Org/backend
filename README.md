@@ -147,8 +147,8 @@ Railway's own check only waits for the new container to answer, so a deployment 
 wrong setting (database, model or Storage not `ok`) is already serving when step 3 fails
 the run: then roll back (below) and fix the setting.
 
-Deployments to one environment wait for each other, and the operations below wait for
-them; a running one is never cancelled. A run whose commit is no longer the branch's latest
+Deployments to one environment wait for each other; a running one is never cancelled.
+The operations below are not started while a deployment of their environment runs. A run whose commit is no longer the branch's latest
 deploys nothing: the newer commit's own run does. The
 same image runs locally:
 
@@ -223,7 +223,10 @@ No secret value goes in this repository, the image or a log.
 
 ### Deploying by hand
 
-With the environment's values in the shell (`RAILWAY_API_TOKEN` among them):
+Only when the workflow cannot run (a first setup, or the workflow itself broken), and only
+from an up-to-date `develop` or `main`: the migrations applied are the committed ones, as
+the workflow would apply them. With the environment's values in the shell
+(`RAILWAY_API_TOKEN` among them):
 
 ```bash
 supabase db push --db-url "$SUPABASE_DB_URL"
