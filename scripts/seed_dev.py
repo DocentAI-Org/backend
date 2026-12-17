@@ -1,4 +1,4 @@
-"""Seeds the LOCAL stack with sample data and prints access tokens.
+"""Seeds the local stack, or staging, with sample data.
 
     uv run python scripts/seed_dev.py            # creates the sample data once
     uv run python scripts/seed_dev.py --reset    # deletes the sample courses first
@@ -12,18 +12,24 @@ student activity dated relative to now. The demo accounts are:
     profesora@docentai.local   Prof. Elena Ruiz (Matemáticas)
     alumno@docentai.local      Lucas Herrera (3º ESO B), at risk in Álgebra
 
-Every sample account shares the password in PASSWORD. The material is uploaded and
-processed by the app itself, so Ollama must serve the embedding model. Running it again
+Locally every sample account shares the password in PASSWORD. The material is uploaded
+and processed by the app itself, so the embedding provider (Ollama locally, OpenRouter
+on staging) must answer. Running it again
 creates nothing while the sample courses exist (users are reused); `--reset` deletes
 those courses, their files and everything linked to them, and builds them again.
 
-Local development only: it refuses to run against a non-local SUPABASE_URL.
+It runs against the local stack, printing access tokens, or against staging
+(ENVIRONMENT=staging, spec 027), where every sample account gets the password in the
+SEED_PASSWORD environment variable instead and no token is printed. It refuses
+production, and any other non-local SUPABASE_URL.
 """
 
 import argparse
+import os
 import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, NamedTuple
 from urllib.parse import urlparse
 
 import httpx
@@ -51,14 +57,37 @@ USERS: list[tuple[Role, str, str]] = [
 ]
 
 
-def sign_in(email: str) -> str:
+class SeedRefused(Exception):
+    pass
+
+
+class Target(NamedTuple):
+    where: Literal["local", "staging"]
+    password: str
+
+
+def seed_target(settings: Settings, environ: Mapping[str, str]) -> Target:
+    """Where this run seeds and the sample accounts' password, or why it may not."""
+    if settings.environment == "production":
+        raise SeedRefused("Refusing to seed production.")
+    if urlparse(settings.supabase_url).hostname in {"127.0.0.1", "localhost"}:
+        return Target("local", PASSWORD)
+    if settings.environment != "staging":
+        raise SeedRefused("Refusing to seed a non-local Supabase project.")
+    password = environ.get("SEED_PASSWORD", "")
+    if not password:
+        raise SeedRefused("SEED_PASSWORD must be set to seed staging.")
+    return Target("staging", password)
+
+
+def sign_in(email: str, password: str) -> str:
     settings = get_settings()
     key = settings.supabase_service_role_key or ""
     response = httpx.post(
         f"{settings.supabase_url}/auth/v1/token",
         params={"grant_type": "password"},
         headers={"apikey": key},
-        json={"email": email, "password": PASSWORD},
+        json={"email": email, "password": password},
         timeout=30,
     )
     response.raise_for_status()
@@ -66,11 +95,15 @@ def sign_in(email: str) -> str:
 
 
 def account(
-    session: Session, auth_admin: SupabaseAuthAdmin, email: str, name: str
+    session: Session,
+    auth_admin: SupabaseAuthAdmin,
+    email: str,
+    name: str,
+    password: str,
 ) -> Profile:
     """The profile of the auth account with this email, created if missing."""
     try:
-        auth_admin.create_user(email, PASSWORD, name)
+        auth_admin.create_user(email, password, name)
     except ApiError as error:
         if error.code != "email_taken":
             raise
@@ -83,7 +116,7 @@ def account(
 
 
 def seed_users(
-    session: Session, settings: Settings, seeder: Seeder
+    session: Session, settings: Settings, seeder: Seeder, password: str
 ) -> dict[str, Profile]:
     """Every sample account by email, with its role and profile set."""
     auth_admin = SupabaseAuthAdmin(settings)
@@ -97,7 +130,9 @@ def seed_users(
     for role, person, days in wanted:
         if person["email"] in users:
             continue
-        profile = account(session, auth_admin, person["email"], person["name"])
+        profile = account(
+            session, auth_admin, person["email"], person["name"], password
+        )
         profile.role = role
         profile.display_name = person["name"]
         profile.created_at = seeder.days_ago(days)
@@ -171,8 +206,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     settings = get_settings()
-    if urlparse(settings.supabase_url).hostname not in {"127.0.0.1", "localhost"}:
-        print("Refusing to seed a non-local Supabase project.", file=sys.stderr)
+    try:
+        target = seed_target(settings, os.environ)
+    except SeedRefused as refusal:
+        print(refusal, file=sys.stderr)
         return 1
     llm = get_llm()
     codes = [c["class_code"] for c in people()["courses"]]
@@ -183,18 +220,25 @@ def main(argv: list[str] | None = None) -> int:
         if seeded is None and not check_embeddings(llm):
             return 1
         seeder = Seeder(session, settings, llm, get_storage())
-        users = seed_users(session, settings, seeder)
+        users = seed_users(session, settings, seeder, target.password)
         if seeded is None:
             print("Creating the sample courses and activity:")
             seed_courses(seeder, users)
         else:
             print("The sample courses exist already (--reset builds them again).")
+    finish(target, sign_in)
+    return 0
 
+
+def finish(target: Target, sign_in: Callable[[str, str], str]) -> None:
+    """Says how to sign in; tokens only locally, where no log keeps them."""
+    if target.where == "staging":
+        print("Sample accounts share the password in SEED_PASSWORD.")
+        return
     # The password stays out of the output; it is PASSWORD at the top of this file.
     print("Demo users share the password in PASSWORD, scripts/seed_dev.py.\n")
     for role, email, _ in USERS:
-        print(f"{role.upper()}={sign_in(email)}")
-    return 0
+        print(f"{role.upper()}={sign_in(email, target.password)}")
 
 
 if __name__ == "__main__":
