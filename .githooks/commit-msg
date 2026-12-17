@@ -2,17 +2,20 @@
 # Commit message rules from CONTRIBUTING.md.
 # Mirrored in the frontend and backend repositories: change both together.
 #
-#   <type>(<scope>)[!]: <description>      header of at most 72 characters
-#   feat and fix must reference a task:   feat(chat): T045 grounded replies
+#   <type>[!]: <description>      one line of at most 72 characters, no scope
+#   the description starts with a lowercase verb and has no full stop; a commit inside a
+#   branch may put its task ID first (feat: T012 show …)
+#   PR titles (the squash commit) carry no task ID and no "(#N)": GitHub appends it
 #
 # Usage: .githooks/commit-msg <message-file>
-#        COMMIT_RULES=pr-title .githooks/commit-msg <file>   (PR titles: no task ID)
+#        COMMIT_RULES=pr-title .githooks/commit-msg <file>
+#        COMMIT_RULES=dependabot .githooks/commit-msg <file>   ("Bump …" is Dependabot's)
 
 set -u
 
 message_file="$1"
 rules="${COMMIT_RULES:-commit}"
-types="feat|fix|docs|test|build|ci|chore|refactor|perf|style|revert"
+types="feat|fix|docs|test|refactor|perf|build|ci|chore|revert"
 max_length=72
 
 header="$(grep -v '^#' "$message_file" | sed -n '1p')"
@@ -25,11 +28,16 @@ esac
 
 errors=()
 
-if ! printf '%s' "$header" | grep -Eq "^($types)\([a-z0-9][a-z0-9-]*\)!?: [^ ].*[^ .]$"; then
-  errors+=("The header must be '<type>(<scope>): <description>'.")
+if ! printf '%s' "$header" | grep -Eq "^($types)!?: [^ ].*[^ .]$"; then
+  errors+=("The header must be '<type>: <description>', with no scope and no full stop.")
   errors+=("  types: ${types//|/, }")
-  errors+=("  scope: lowercase, e.g. chat, material, spec, plan, tasks")
-  errors+=("  description: no trailing period")
+fi
+
+first_letter="lowercase"
+[ "$rules" = "dependabot" ] && first_letter="any"
+# A commit inside a branch may start with its task ID (feat: T012 show …); the squash drops it.
+if [ "$first_letter" = "lowercase" ] && ! printf '%s' "$header" | grep -Eq "^[a-z]+!?: (T[0-9]{3} )?[a-z]"; then
+  errors+=("The description starts with a lowercase verb, e.g. 'feat: show the sources of each answer'.")
 fi
 
 # Characters, not bytes: descriptions are often in Spanish.
@@ -39,9 +47,12 @@ if [ "$length" -gt "$max_length" ]; then
   errors+=("The header has $length characters; the maximum is $max_length.")
 fi
 
-if [ "$rules" = "commit" ] && printf '%s' "$header" | grep -Eq '^(feat|fix)[(!:]'; then
-  if ! printf '%s' "$header" | grep -Eq '(^|[^A-Za-z0-9])T[0-9]{3}([^0-9]|$)'; then
-    errors+=("feat and fix commits must reference a task ID, e.g. 'feat(chat): T045 ...'.")
+if [ "$rules" != "commit" ]; then
+  if printf '%s' "$header" | grep -Eq '(^|[^A-Za-z0-9])T[0-9]{3}([^0-9]|$)'; then
+    errors+=("A pull request title names no task ID: it says what a user can now see or do.")
+  fi
+  if printf '%s' "$header" | grep -Eq '\(#[0-9]+\)$'; then
+    errors+=("Leave out '(#N)': the squash merge appends it.")
   fi
 fi
 

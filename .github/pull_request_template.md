@@ -1,4 +1,4 @@
-<!-- Title: <type>(<scope>): <description>, at most 72 characters. It becomes the squash commit. -->
+<!-- Title: <type>: <description>, a lowercase verb, at most 72 characters, no scope, no task ID. It becomes the squash commit. -->
 <!-- CI checks that "Summary" and "How to verify" have content. Write "None" or "n/a" rather than
      leaving another section empty; comments like this one can stay, they are ignored. -->
 
