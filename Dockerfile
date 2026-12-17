@@ -16,7 +16,9 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev
 
-# The code, and the commit the deployment wrote, if any (research R5).
+# The code, and the commit the deployment wrote, if any (research R5). pyproject.toml
+# is named again so the wildcard always matches something: a COPY that matches no file
+# fails the build, as it would without BUILD_COMMIT (local and CI builds).
 COPY app ./app
 COPY pyproject.toml BUILD_COMMIT* ./
 
