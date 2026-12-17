@@ -28,6 +28,7 @@ jobs:
     concurrency:
       group: ops-${{ inputs.environment }}
       cancel-in-progress: false
+    # A workspace token reaches every environment: each call names this one.
     env:
       TASK: ${{ inputs.task }}
       ENVIRONMENT_NAME: ${{ inputs.environment }}
@@ -38,11 +39,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv sync --locked --no-dev
-      # A workspace token reaches every environment: link this one explicitly.
-      - name: Link the Railway environment
-        run: |
-          npx --yes @railway/cli@5.2.0 link --project "$RAILWAY_PROJECT_ID" \
-            --environment "$ENVIRONMENT_NAME" --service "$RAILWAY_SERVICE"
       # The seed refuses production by itself (ENVIRONMENT from Railway).
       - name: Seed the sample data
         if: inputs.task != 'first-admin'
@@ -51,8 +47,8 @@ jobs:
         run: |
           args=""
           [ "$TASK" = "seed-reset" ] && args="--reset"
-          npx --yes @railway/cli@5.2.0 run --service "$RAILWAY_SERVICE" \
-            --environment "$ENVIRONMENT_NAME" -- \
+          npx --yes @railway/cli@5.90.4 run --project "$RAILWAY_PROJECT_ID" \
+            --environment "$ENVIRONMENT_NAME" --service "$RAILWAY_SERVICE" -- \
             uv run --no-dev python scripts/seed_dev.py $args
       - name: Create the first admin
         if: inputs.task == 'first-admin'
@@ -60,6 +56,6 @@ jobs:
           ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
           ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
         run: |
-          npx --yes @railway/cli@5.2.0 run --service "$RAILWAY_SERVICE" \
-            --environment "$ENVIRONMENT_NAME" -- \
+          npx --yes @railway/cli@5.90.4 run --project "$RAILWAY_PROJECT_ID" \
+            --environment "$ENVIRONMENT_NAME" --service "$RAILWAY_SERVICE" -- \
             uv run --no-dev python scripts/create_admin.py

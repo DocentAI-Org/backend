@@ -62,10 +62,8 @@ jobs:
           RAILWAY_API_TOKEN: ${{ secrets.RAILWAY_API_TOKEN }}
         run: |
           echo "$COMMIT" > BUILD_COMMIT
-          npx --yes @railway/cli@5.2.0 link --project "$RAILWAY_PROJECT_ID" \
+          npx --yes @railway/cli@5.90.4 up --ci --project "$RAILWAY_PROJECT_ID" \
             --environment "$ENVIRONMENT_NAME" --service "$RAILWAY_SERVICE"
-          npx --yes @railway/cli@5.2.0 up --ci --service "$RAILWAY_SERVICE" \
-            --environment "$ENVIRONMENT_NAME"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Check the deployed health
         run: uv run --no-dev python scripts/check_health.py "$BACKEND_URL" "$COMMIT"

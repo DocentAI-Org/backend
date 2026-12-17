@@ -214,8 +214,9 @@ With the environment's values in the shell (`RAILWAY_API_TOKEN` among them):
 
 ```bash
 supabase db push --db-url "$SUPABASE_DB_URL"
-npx @railway/cli link --project "$RAILWAY_PROJECT_ID" --environment staging --service "$RAILWAY_SERVICE"
-git rev-parse HEAD > BUILD_COMMIT && npx @railway/cli up --ci --service "$RAILWAY_SERVICE" --environment staging; rm BUILD_COMMIT
+git rev-parse HEAD > BUILD_COMMIT
+npx @railway/cli up --ci --project "$RAILWAY_PROJECT_ID" --environment staging --service "$RAILWAY_SERVICE"
+rm BUILD_COMMIT
 uv run python scripts/check_health.py "$BACKEND_URL" "$(git rev-parse HEAD)"
 ```
 
