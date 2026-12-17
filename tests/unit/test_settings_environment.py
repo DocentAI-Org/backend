@@ -64,3 +64,16 @@ def test_an_empty_build_file_is_unknown(build_file: Path) -> None:
     build_file.write_text("\n")
 
     assert _settings().running_commit is None
+
+
+def test_a_refusal_does_not_print_the_settings_given() -> None:
+    # The error reaches the deployment's logs (spec 027, SC-005): only one secret is
+    # missing, and the one that is set must not be shown.
+    with pytest.raises(ValidationError, match="LOG_PSEUDONYM_SECRET") as refusal:
+        _settings(
+            environment="staging",
+            log_pseudonym_secret="change-me",
+            study_export_secret="real-export-secret",
+        )
+
+    assert "real-export-secret" not in str(refusal.value)
