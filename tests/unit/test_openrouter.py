@@ -246,3 +246,51 @@ def test_the_catalogue_fills_the_table(monkeypatch, listing) -> None:
     assert table.get("qwen/qwen-2.5-7b-instruct") == (0.04, 0.1)
     table.refresh(BASE)
     assert listing["fetches"] == 1
+
+
+# --- Review: replies that are not the list -----------------------------------------
+
+_REQUEST = httpx.Request("GET", f"{BASE}/models")
+MALFORMED = {
+    "html page": httpx.Response(
+        200, text="<html>Just a moment…</html>", request=_REQUEST
+    ),
+    "no list": httpx.Response(200, json={"data": None}, request=_REQUEST),
+    "a bare list": httpx.Response(200, json=[{"id": "x/y"}], request=_REQUEST),
+}
+
+
+@pytest.fixture(params=list(MALFORMED))
+def malformed(request, monkeypatch) -> None:
+    reply = MALFORMED[request.param]
+    monkeypatch.setattr(openrouter, "_get", lambda *args: reply)
+
+
+def test_a_reply_that_is_not_the_list_leaves_openrouter_unreachable(
+    malformed,
+) -> None:
+    catalog = ModelCatalog(settings(openrouter_api_key="sk-or-server"))
+    stored = CredentialAccess(uuid.uuid4(), "openrouter", "Mine", None, "sk-or-1234")
+
+    source = catalog.source("openrouter")
+    own = catalog.credential_models(stored)
+
+    assert source is not None and source.reachable is False
+    assert own.reachable is False
+
+
+def test_a_reply_that_is_not_the_list_keeps_prices_and_waits(malformed) -> None:
+    clock = Clock()
+    table = openrouter.PriceTable(clock)
+
+    table.refresh(BASE)
+
+    assert table._next_fetch == clock.now + openrouter.PriceTable.RETRY_SECONDS
+
+
+def test_entries_without_a_usable_id_are_left_out() -> None:
+    payload = {"data": [{"name": "no id"}, {"id": 123}, "text", *LIST["data"][:1]]}
+
+    assert [m.id for m in openrouter.parse_models(payload)] == [
+        "qwen/qwen-2.5-7b-instruct"
+    ]
