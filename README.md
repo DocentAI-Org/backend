@@ -164,8 +164,10 @@ docker run --rm -p 8000:8000 --env-file .env -e GIT_COMMIT=$(git rev-parse HEAD)
    bucket included.
 2. **Railway**: in the project, an environment named like this one, with a service whose
    region is in the EU, deployed from this repository's `Dockerfile` (`railway.json`). A
-   public domain for the service. A **project token** for this environment (Project
-   settings → Tokens).
+   public domain for the service, which Railway assigns on its first deployment. A
+   **workspace token** (Workspace settings → Tokens), shared by both environments for now:
+   Railway gives project tokens, limited to one environment, only to verified accounts;
+   switch to one per environment when it does (only the secret and the CLI calls change).
 3. **Railway variables** of the service (not sealed, so the operations below can read
    them):
 
@@ -189,9 +191,10 @@ docker run --rm -p 8000:8000 --env-file .env -e GIT_COMMIT=$(git rev-parse HEAD)
    | Name | Kind | Value |
    |---|---|---|
    | `SUPABASE_DB_URL` | secret | the session pooler string, as `postgresql://…:5432/postgres` |
-   | `RAILWAY_TOKEN` | secret | the project token of this Railway environment |
+   | `RAILWAY_API_TOKEN` | secret | the Railway workspace token |
    | `ADMIN_PASSWORD` | secret | the first admin's initial password |
    | `SEED_PASSWORD` | secret | staging only: the sample accounts' password |
+   | `RAILWAY_PROJECT_ID` | variable | the Railway project's ID (Project settings → General) |
    | `RAILWAY_SERVICE` | variable | the Railway service's name |
    | `BACKEND_URL` | variable | the service's public URL |
    | `ADMIN_EMAIL` | variable | the first admin's email |
@@ -207,11 +210,12 @@ No secret value goes in this repository, the image or a log.
 
 ### Deploying by hand
 
-With the environment's values in the shell:
+With the environment's values in the shell (`RAILWAY_API_TOKEN` among them):
 
 ```bash
 supabase db push --db-url "$SUPABASE_DB_URL"
-git rev-parse HEAD > BUILD_COMMIT && RAILWAY_TOKEN=… npx @railway/cli up --ci --service "$RAILWAY_SERVICE"; rm BUILD_COMMIT
+npx @railway/cli link --project "$RAILWAY_PROJECT_ID" --environment staging --service "$RAILWAY_SERVICE"
+git rev-parse HEAD > BUILD_COMMIT && npx @railway/cli up --ci --service "$RAILWAY_SERVICE" --environment staging; rm BUILD_COMMIT
 uv run python scripts/check_health.py "$BACKEND_URL" "$(git rev-parse HEAD)"
 ```
 
