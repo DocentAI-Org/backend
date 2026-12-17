@@ -1,0 +1,66 @@
+# Deploys one environment (spec 027): migrations, then the backend, then its health.
+# Called by CI after its checks pass on a push to develop (staging) or main (production).
+# The secrets come from the GitHub environment of the same name, which only its branch
+# may use; the runbook in README.md lists them.
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: staging or production
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.BACKEND_URL }}
+    # One deployment per environment at a time; a running one is never cancelled.
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      ENVIRONMENT_NAME: ${{ inputs.environment }}
+      RAILWAY_SERVICE: ${{ vars.RAILWAY_SERVICE }}
+      BACKEND_URL: ${{ vars.BACKEND_URL }}
+      COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the environment's secrets and variables
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          missing=""
+          for name in SUPABASE_DB_URL RAILWAY_TOKEN RAILWAY_SERVICE BACKEND_URL; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing in the $ENVIRONMENT_NAME environment:$missing"
+            exit 1
+          fi
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 2.122.0
+      # The session pooler: runners have no IPv6 (research R3).
+      - name: Apply the migrations
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: supabase db push --db-url "$SUPABASE_DB_URL" --yes
+      # Railway builds the Dockerfile from the uploaded directory; BUILD_COMMIT tells
+      # health which commit it runs (research R4, R5).
+      - name: Deploy to Railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          echo "$COMMIT" > BUILD_COMMIT
+          npx --yes @railway/cli@5.2.0 up --ci --service "$RAILWAY_SERVICE"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Check the deployed health
+        run: uv run --no-dev python scripts/check_health.py "$BACKEND_URL" "$COMMIT"
