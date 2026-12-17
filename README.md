@@ -143,6 +143,10 @@ On a push to `develop` or `main`, CI runs its checks; if they pass, its `deploy`
 3. Waits until `/v1/health` reports `ok` and the commit just deployed
    (`scripts/check_health.py`, up to 5 minutes).
 
+Railway's own check only waits for the new container to answer, so a deployment with a
+wrong setting (database, model or Storage not `ok`) is already serving when step 3 fails
+the run: then roll back (below) and fix the setting.
+
 Deployments to one environment wait for each other; a running one is never cancelled. The
 same image runs locally:
 
@@ -166,8 +170,11 @@ docker run --rm -p 8000:8000 --env-file .env -e GIT_COMMIT=$(git rev-parse HEAD)
    region is in the EU, deployed from this repository's `Dockerfile` (`railway.json`). A
    public domain for the service, which Railway assigns on its first deployment. A
    **workspace token** (Workspace settings → Tokens), shared by both environments for now:
-   Railway gives project tokens, limited to one environment, only to verified accounts;
-   switch to one per environment when it does (only the secret and the CLI calls change).
+   Railway gives project tokens, limited to one environment, only to verified accounts.
+   Until then the token in staging's GitHub environment also reaches production (a
+   workflow changed on `develop` could deploy there or read its variables), so production
+   holds no real data until each environment has its own project token; switching needs
+   only the secret and the CLI calls.
 3. **Railway variables** of the service (not sealed, so the operations below can read
    them):
 
@@ -201,10 +208,12 @@ docker run --rm -p 8000:8000 --env-file .env -e GIT_COMMIT=$(git rev-parse HEAD)
 
 5. **First admin**: Actions → Operations → Run workflow, from the environment's branch,
    with `first-admin`. It creates one admin with `ADMIN_EMAIL` and `ADMIN_PASSWORD`; that
-   admin creates teachers and students in the app and changes the password.
+   admin creates teachers and students in the app and changes the password. If a run
+   stops halfway, the account is left as a student and later runs refuse it: delete it in
+   Supabase (Authentication → Users) and run again.
 6. **Sample data** (staging only): the same workflow with `seed` (or `seed-reset`, which
    builds it again, e.g. after a run stopped by the model provider's daily limit). Every
-   sample account gets `SEED_PASSWORD`.
+   sample account it creates gets `SEED_PASSWORD` (existing ones keep theirs).
 
 No secret value goes in this repository, the image or a log.
 
@@ -215,7 +224,7 @@ With the environment's values in the shell (`RAILWAY_API_TOKEN` among them):
 ```bash
 supabase db push --db-url "$SUPABASE_DB_URL"
 git rev-parse HEAD > BUILD_COMMIT
-npx @railway/cli up --ci --project "$RAILWAY_PROJECT_ID" --environment staging --service "$RAILWAY_SERVICE"
+npx @railway/cli@5.90.4 up --ci --project "$RAILWAY_PROJECT_ID" --environment staging --service "$RAILWAY_SERVICE"
 rm BUILD_COMMIT
 uv run python scripts/check_health.py "$BACKEND_URL" "$(git rev-parse HEAD)"
 ```
