@@ -55,7 +55,7 @@ Phase = Literal["pre", "post"]
 PhaseStatus = Literal["not_open", "open", "closed"]
 
 # llm_credentials, consent_events, questionnaires
-CredentialProvider = Literal["openai", "anthropic", "openai_compatible"]
+CredentialProvider = Literal["openai", "anthropic", "openai_compatible", "openrouter"]
 ConsentAction = Literal["given", "revoked"]
 Audience = Literal["student", "teacher"]
 QuestionnaireStatus = Literal["open", "closed"]

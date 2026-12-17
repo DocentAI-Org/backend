@@ -1,21 +1,23 @@
 """The models each configured provider offers (specs/019): Ollama's installed models,
-the models of the server's OpenAI and Anthropic accounts and those of each stored
-credential, cached for a few minutes."""
+the models of the server's OpenAI, Anthropic and OpenRouter (specs/026) accounts and
+those of each stored credential, cached for a few minutes."""
 
 import time
 import uuid
 from functools import lru_cache
-from typing import Literal, Protocol
+from typing import Protocol
 
 import anthropic
 import httpx
 from openai import OpenAI, OpenAIError
 
 from app.core.config import Provider, Settings, get_settings
+from app.llm import openrouter
 from app.llm.credentials import CredentialAccess
+from app.llm.openrouter import KeyCheck
 from app.schemas.ai_settings import ModelInfo, ModelSource
 
-KeyCheck = Literal["ok", "rejected", "unreachable"]
+__all__ = ["Catalog", "KeyCheck", "ModelCatalog", "get_catalog"]
 
 CACHE_SECONDS = 300
 TIMEOUT_SECONDS = 5.0
@@ -23,6 +25,7 @@ LABELS: dict[Provider, str] = {
     "ollama": "Ollama (local)",
     "openai": "OpenAI",
     "anthropic": "Anthropic",
+    "openrouter": "OpenRouter",
 }
 # Ollama lists embedding models with the chat models.
 _EMBEDDING_FAMILIES = {"bert", "nomic-bert"}
@@ -86,7 +89,15 @@ def _anthropic(settings: Settings) -> list[ModelInfo]:
     return _anthropic_models(settings.anthropic_api_key)
 
 
+def _openrouter(settings: Settings) -> list[ModelInfo]:
+    return openrouter.fetch_models(
+        settings.openrouter_base_url, settings.openrouter_api_key
+    )
+
+
 def _credential_models(credential: CredentialAccess, settings: Settings) -> list:
+    if credential.provider == "openrouter":
+        return openrouter.fetch_models(settings.openrouter_base_url, credential.api_key)
     if credential.provider == "anthropic":
         return _anthropic_models(credential.api_key)
     return _openai_models(
@@ -106,10 +117,17 @@ class ModelCatalog:
             providers.append("openai")
         if self._settings.anthropic_api_key:
             providers.append("anthropic")
+        if self._settings.openrouter_api_key:
+            providers.append("openrouter")
         return providers
 
     def _fetch(self, provider: Provider) -> ModelSource:
-        fetch = {"ollama": _ollama, "openai": _openai, "anthropic": _anthropic}
+        fetch = {
+            "ollama": _ollama,
+            "openai": _openai,
+            "anthropic": _anthropic,
+            "openrouter": _openrouter,
+        }
         try:
             models = fetch[provider](self._settings)
         except (httpx.HTTPError, OpenAIError, anthropic.AnthropicError, KeyError):
@@ -139,6 +157,10 @@ class ModelCatalog:
         return [s for p in self._configured() if (s := self.source(p)) is not None]
 
     def check_key(self, credential: CredentialAccess) -> KeyCheck:
+        if credential.provider == "openrouter":
+            return openrouter.check_key(
+                self._settings.openrouter_base_url, credential.api_key
+            )
         try:
             _credential_models(credential, self._settings)
         except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):

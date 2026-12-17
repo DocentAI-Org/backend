@@ -21,6 +21,7 @@ CHAT_PROVIDER: dict[str, Provider] = {
     "openai": "openai",
     "anthropic": "anthropic",
     "openai_compatible": "openai",
+    "openrouter": "openrouter",
 }
 
 
