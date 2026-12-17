@@ -13142,7 +13142,7 @@
               }
             ],
             "title": "Base Url",
-            "description": "Required for an OpenAI-compatible API."
+            "description": "Required for an OpenAI-compatible API; none for OpenRouter."
           },
           "api_key": {
             "type": "string",

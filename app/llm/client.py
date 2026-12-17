@@ -4,7 +4,7 @@ OpenRouter (specs/026)."""
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any, Protocol
 
@@ -290,7 +290,7 @@ class LLMRouter:
         if route.provider == "openrouter":
             # The interaction log costs the call with these (specs/026).
             openrouter.PRICES.refresh(self._settings.openrouter_base_url)
-        return self._get(route.provider, route.credential).complete_json(
+        result = self._get(route.provider, route.credential).complete_json(
             model=route.model,
             system=system,
             messages=messages,
@@ -298,6 +298,11 @@ class LLMRouter:
             effort=route.effort,
             max_tokens=route.max_tokens,
         )
+        if route.provider == "openrouter":
+            # It may answer with another name (a dated slug, without ":free"): the log
+            # and its cost keep the model chosen (specs/026).
+            result = replace(result, model=route.model)
+        return result
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
