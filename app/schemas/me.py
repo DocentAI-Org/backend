@@ -12,8 +12,12 @@ class Health(BaseModel):
     status: Literal["ok", "degraded"]
     service: str
     version: str
+    # Which deployment answers (spec 027): commit is null when unknown.
+    environment: Literal["development", "staging", "production"]
+    commit: str | None
     database: Literal["ok", "error"]
     llm: Literal["ok", "error"]
+    storage: Literal["ok", "error"]
 
 
 class Me(ApiModel):
