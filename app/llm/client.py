@@ -107,8 +107,10 @@ class ChatProvider(Protocol):
 class OpenAICompatProvider:
     """Ollama, OpenAI or any OpenAI-compatible API (Mistral, vLLM...)."""
 
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, extra_body: dict[str, Any] | None = None) -> None:
         self._client = client
+        # Fields the API takes beyond OpenAI's (OpenRouter's provider preferences).
+        self._extra = {"extra_body": extra_body} if extra_body else {}
 
     def complete_json(
         self,
@@ -121,7 +123,8 @@ class OpenAICompatProvider:
         max_tokens: int | None = None,
     ) -> ChatResult:
         # `effort` is Anthropic's; these models get the temperature instead.
-        extra = {"max_tokens": max_tokens} if max_tokens else {}
+        extra: dict[str, Any] = {"max_tokens": max_tokens} if max_tokens else {}
+        extra.update(self._extra)
         try:
             response = self._client.chat.completions.create(
                 model=model,
@@ -143,7 +146,8 @@ class OpenAICompatProvider:
         )
 
     def embed(self, model: str, texts: list[str], dimensions: int | None) -> list:
-        extra = {"dimensions": dimensions} if dimensions else {}
+        extra: dict[str, Any] = {"dimensions": dimensions} if dimensions else {}
+        extra.update(self._extra)
         try:
             response = self._client.embeddings.create(model=model, input=texts, **extra)
         except OpenAIError as exc:
@@ -222,6 +226,9 @@ class AnthropicProvider:
             return False
 
 
+_OPENROUTER_PRIVACY = {"provider": {"data_collection": "deny"}}
+
+
 def _provider(
     settings: Settings, name: Provider, credential: CredentialAccess | None = None
 ) -> Any:
@@ -257,6 +264,9 @@ def _provider(
         timeout=settings.llm_timeout_seconds,
         max_retries=1,
     )
+    if name == "openrouter":
+        # Students' messages are not kept or trained on upstream (specs/026 FR-010).
+        return OpenAICompatProvider(client, _OPENROUTER_PRIVACY)
     return OpenAICompatProvider(client)
 
 
