@@ -36,7 +36,7 @@ fi
 first_letter="lowercase"
 [ "$rules" = "dependabot" ] && first_letter="any"
 # A commit inside a branch may start with its task ID (feat: T012 show …); the squash drops it.
-if [ "$first_letter" = "lowercase" ] && ! printf '%s' "$header" | grep -Eq "^[a-z]+!?: (T[0-9]{3} )?[a-z]"; then
+if [ "$first_letter" = "lowercase" ] && ! printf '%s' "$header" | grep -Eq "^[a-z]+!?: (T[0-9]{3}(-T[0-9]{3})? )?[a-z]"; then
   errors+=("The description starts with a lowercase verb, e.g. 'feat: show the sources of each answer'.")
 fi
 
