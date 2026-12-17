@@ -8,8 +8,18 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.llm.client import ChatResult, LLMError, LLMRouter, get_llm
-from app.models import InteractionLog
+from app.models import InteractionLog, LLMCredential
 from tests.api.helpers import COVERED_QUESTION, ask, classroom, open_conversation
+from tests.api.test_ai_settings import NO_MODELS, set_course
+from tests.api.test_llm_credentials import (
+    ADMIN,
+    add_study,
+    allow_teacher_keys,
+    own_path,
+    sources,
+)
+from tests.api.test_us2_courses import create_course
+from tests.api.test_us7_exercises import MISTAKE, submit
 from tests.fakes import hashed_embedding
 
 FREE = "meta-llama/llama-3.3-70b-instruct:free"
@@ -127,3 +137,122 @@ def test_an_openrouter_failure_is_reported_as_the_provider_failing(
     assert log.outcome == "error"
     allowance = client.get("/v1/student/allowance", headers=student.headers)
     assert allowance.json()["used"] == 0
+
+
+# --- US2: the admin and teachers choose OpenRouter models in the app ----------------
+
+OPENROUTER_KEY = "sk-or-v1-0123456789abcdef"
+OPENROUTER = {
+    "provider": "openrouter",
+    "label": "OpenRouter UNI",
+    "api_key": OPENROUTER_KEY,
+}
+PRICED = "qwen/qwen-2.5-7b-instruct"
+
+
+def openrouter_choice(credential_id: str | None, model: str = FREE, **extra) -> dict:
+    return {
+        "provider": "openrouter",
+        "model": model,
+        "credential_id": credential_id,
+        **extra,
+    }
+
+
+def test_the_servers_openrouter_models_are_listed_with_prices(
+    client, admin, teacher, catalog
+) -> None:
+    course = create_course(client, teacher)
+    assert "openrouter" not in {
+        s["provider"]
+        for s in client.get("/v1/admin/ai-models", headers=admin.headers).json()[
+            "sources"
+        ]
+    }
+    catalog.offer_openrouter()
+
+    for path, user in (
+        (f"/v1/teacher/courses/{course['id']}/ai-models", teacher),
+        ("/v1/admin/ai-models", admin),
+    ):
+        body = client.get(path, headers=user.headers).json()
+        [source] = [s for s in body["sources"] if s["provider"] == "openrouter"]
+        models = {m["id"]: m for m in source["models"]}
+        assert source["label"] == "OpenRouter" and source["credential_id"] is None
+        assert models[FREE]["free"] is True
+        assert models[FREE]["input_price_per_mtok"] == 0.0
+        assert models[PRICED]["free"] is False
+        assert (
+            models[PRICED]["input_price_per_mtok"],
+            models[PRICED]["output_price_per_mtok"],
+        ) == (0.04, 0.1)
+
+
+def test_the_admin_adds_an_openrouter_key(client, db, admin, teacher) -> None:
+    body = add_study(client, admin, OPENROUTER)
+
+    assert body["provider"] == "openrouter" and body["base_url"] is None
+    assert body["key_hint"] == "…cdef"
+    stored = db.scalar(select(LLMCredential.encrypted_key))
+    assert stored and OPENROUTER_KEY not in stored
+    course = create_course(client, teacher)
+    seen = sources(client, teacher, course["id"])[body["id"]]
+    assert seen["provider"] == "openrouter"
+    assert {m["id"]: m["free"] for m in seen["models"]} == {FREE: True, PRICED: False}
+
+
+@pytest.mark.parametrize(
+    ("key", "code"),
+    [("bad-key-123456", "key_rejected"), ("down-key-123456", "provider_unreachable")],
+)
+def test_an_openrouter_key_it_does_not_accept_is_not_stored(
+    client, db, admin, key, code
+) -> None:
+    response = client.post(
+        ADMIN, headers=admin.headers, json={**OPENROUTER, "api_key": key}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == code
+    assert db.scalar(select(LLMCredential.id)) is None
+
+
+def test_a_course_task_runs_on_openrouter_with_a_stored_key(
+    client, llm, admin, teacher, student
+) -> None:
+    credential = add_study(client, admin, OPENROUTER)
+    room = classroom(client, teacher, student)
+    choice = openrouter_choice(credential["id"], temperature=0.3, max_tokens=600)
+
+    body = set_course(
+        client, teacher, room.course_id, models={**NO_MODELS, "feedback": choice}
+    )
+    llm.reply = MISTAKE
+    submit(client, student, room.course_id)
+
+    assert body["effective"]["models"]["feedback"] == {
+        **choice,
+        "effort": None,
+        "origin": "course",
+    }
+    route = llm.routes[-1]
+    assert (route.provider, route.model) == ("openrouter", FREE)
+    assert (route.temperature, route.max_tokens) == (0.3, 600)
+    assert route.credential.api_key == OPENROUTER_KEY
+
+
+def test_teachers_add_an_openrouter_key_only_if_allowed(client, admin, teacher) -> None:
+    course = create_course(client, teacher)
+
+    refused = client.post(
+        own_path(course["id"]), headers=teacher.headers, json=OPENROUTER
+    )
+    assert refused.status_code == 403
+    assert refused.json()["error"]["code"] == "teacher_keys_disabled"
+
+    allow_teacher_keys(client, admin)
+    added = client.post(
+        own_path(course["id"]), headers=teacher.headers, json=OPENROUTER
+    )
+    assert added.status_code == 201, added.text
+    assert added.json()["provider"] == "openrouter"

@@ -103,6 +103,20 @@ class FakeCatalog:
         "openai": ["gpt-mini", "gpt-test"],
         "anthropic": ["claude-haiku-5-5"],
     }
+    # OpenRouter's list says each model's price (specs/026).
+    OPENROUTER_MODELS = [
+        ModelInfo(
+            id="meta-llama/llama-3.3-70b-instruct:free",
+            input_price_per_mtok=0.0,
+            output_price_per_mtok=0.0,
+            free=True,
+        ),
+        ModelInfo(
+            id="qwen/qwen-2.5-7b-instruct",
+            input_price_per_mtok=0.04,
+            output_price_per_mtok=0.1,
+        ),
+    ]
 
     def __init__(self) -> None:
         self.by_provider: dict[Provider, ModelSource] = {
@@ -124,6 +138,15 @@ class FakeCatalog:
             ),
         }
 
+    def offer_openrouter(self) -> None:
+        """As with OPENROUTER_API_KEY set."""
+        self.by_provider["openrouter"] = ModelSource(
+            provider="openrouter",
+            label="OpenRouter",
+            reachable=True,
+            models=list(self.OPENROUTER_MODELS),
+        )
+
     def sources(self) -> list[ModelSource]:
         return list(self.by_provider.values())
 
@@ -136,13 +159,16 @@ class FakeCatalog:
         return "unreachable" if credential.api_key.startswith("down") else "ok"
 
     def credential_models(self, credential: CredentialAccess) -> ModelSource:
+        models = (
+            list(self.OPENROUTER_MODELS)
+            if credential.provider == "openrouter"
+            else [ModelInfo(id=m) for m in self.CREDENTIAL_MODELS[credential.provider]]
+        )
         return ModelSource(
             provider=credential.provider,
             label=credential.label,
             reachable=True,
-            models=[
-                ModelInfo(id=m) for m in self.CREDENTIAL_MODELS[credential.provider]
-            ],
+            models=models,
             credential_id=credential.id,
         )
 
