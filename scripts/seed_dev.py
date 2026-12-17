@@ -233,7 +233,12 @@ def main(argv: list[str] | None = None) -> int:
 def finish(target: Target, sign_in: Callable[[str, str], str]) -> None:
     """Says how to sign in; tokens only locally, where no log keeps them."""
     if target.where == "staging":
-        print("Sample accounts share the password in SEED_PASSWORD.")
+        # Existing accounts are reused as they are, so a changed secret reaches only
+        # the accounts this run created.
+        print(
+            "New sample accounts get the password in SEED_PASSWORD; existing ones "
+            "keep theirs."
+        )
         return
     # The password stays out of the output; it is PASSWORD at the top of this file.
     print("Demo users share the password in PASSWORD, scripts/seed_dev.py.\n")
