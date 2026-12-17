@@ -61,7 +61,7 @@ def test_health_reports_the_environment_and_commit(client, llm, deployed) -> Non
 def test_health_reports_an_unknown_commit_as_null(
     client, llm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    settings = Settings(_env_file=None)  # pyright: ignore[reportCallIssue]
+    settings = Settings(_env_file=None)  # pyright: ignore[reportCallIssue]  (_env_file is not in the signature)
     monkeypatch.setattr(config, "BUILD_COMMIT_FILE", Path("/nonexistent/BUILD_COMMIT"))
     monkeypatch.setattr(health, "get_settings", lambda: settings)
 

@@ -13,6 +13,7 @@ def _settings(**values: object) -> Settings:
         "log_pseudonym_secret": "log-key",
         "study_export_secret": "export-key",
     }
+    # pydantic-settings' _env_file is not in the generated signature.
     return Settings(_env_file=None, **{**defaults, **values})  # pyright: ignore[reportCallIssue]
 
 
@@ -66,5 +67,7 @@ def test_on_staging_it_prints_no_token_or_password(capsys) -> None:
 
     out = capsys.readouterr().out
     assert "SEED_PASSWORD" in out
+    # Existing accounts are reused, so a changed secret only reaches new ones.
+    assert "existing" in out
     assert "staging-secret" not in out
     assert "=" not in out
