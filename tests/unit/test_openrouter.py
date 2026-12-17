@@ -236,6 +236,23 @@ def test_a_failed_fetch_keeps_the_prices_and_waits_a_minute(listing) -> None:
     assert listing["fetches"] == 3
 
 
+def test_requests_arriving_during_a_fetch_do_not_fetch_again(monkeypatch) -> None:
+    table = openrouter.PriceTable(Clock())
+    fetches: list[str] = []
+
+    def fetch(base_url, api_key, client=None):
+        fetches.append(base_url)
+        table.refresh(base_url)  # another request while this one waits
+        return openrouter.parse_models(LIST)
+
+    monkeypatch.setattr(openrouter, "fetch_models", fetch)
+
+    table.refresh(BASE)
+
+    assert fetches == [BASE]
+    assert table.get("qwen/qwen-2.5-7b-instruct") == (0.04, 0.1)
+
+
 def test_the_catalogue_fills_the_table(monkeypatch, listing) -> None:
     table = openrouter.PriceTable(Clock())
     monkeypatch.setattr(openrouter, "PRICES", table)

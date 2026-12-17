@@ -222,6 +222,19 @@ def test_openrouter_vectors_of_another_size_are_refused(env) -> None:
         router.embed(["uno"])
 
 
+def test_an_openrouter_route_without_a_key_never_sends_another_key(
+    env, monkeypatch
+) -> None:
+    # A course chose a server OpenRouter model; the server later lost the key.
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-secret")
+    # Nothing may leave the machine, the price list included.
+    monkeypatch.setattr(openrouter.PRICES, "refresh", lambda base_url: None)
+    router = LLMRouter(env())
+
+    with pytest.raises(LLMError, match="OPENROUTER_API_KEY"):
+        router.chat_json("sys", [], route=Route("openrouter", "x/y:free", None))
+
+
 def test_an_openrouter_call_is_logged_under_the_model_chosen(env) -> None:
     class Renaming(FakeProvider):
         """OpenRouter may answer with another name (a dated slug, no ":free")."""
