@@ -14,9 +14,9 @@ student activity dated relative to now. The demo accounts are:
 
 Locally every sample account shares the password in PASSWORD. The material is uploaded
 and processed by the app itself, so the embedding provider (Ollama locally, OpenRouter
-on staging) must answer. Running it again
-creates nothing while the sample courses exist (users are reused); `--reset` deletes
-those courses, their files and everything linked to them, and builds them again.
+on staging) must answer. Running it again creates nothing while the sample courses exist
+(users are reused); `--reset` deletes those courses, their files and everything linked
+to them, and builds them again.
 
 It runs against the local stack, printing access tokens, or against staging
 (ENVIRONMENT=staging, spec 027), where every sample account gets the password in the
