@@ -14265,7 +14265,8 @@
             "enum": [
               "ollama",
               "openai",
-              "anthropic"
+              "anthropic",
+              "openrouter"
             ],
             "title": "Provider"
           },
@@ -14406,7 +14407,8 @@
             "enum": [
               "ollama",
               "openai",
-              "anthropic"
+              "anthropic",
+              "openrouter"
             ],
             "title": "Provider"
           },
@@ -16176,7 +16178,8 @@
             "enum": [
               "ollama",
               "openai",
-              "anthropic"
+              "anthropic",
+              "openrouter"
             ],
             "title": "Provider"
           },
@@ -16473,7 +16476,8 @@
             "enum": [
               "ollama",
               "openai",
-              "anthropic"
+              "anthropic",
+              "openrouter"
             ],
             "title": "Provider"
           },

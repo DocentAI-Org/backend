@@ -1,5 +1,6 @@
 """Single entry point for chat and embedding calls (AGENTS.md V, research R1), with a
-provider and model per task (specs/014): Ollama, OpenAI-compatible APIs, Anthropic."""
+provider and model per task (specs/014): Ollama, OpenAI-compatible APIs, Anthropic and
+OpenRouter (specs/026)."""
 
 import json
 import re
@@ -233,7 +234,10 @@ def _provider(
         return AnthropicProvider(
             client, settings.llm_max_tokens, settings.llm_anthropic_fallbacks
         )
-    if credential:
+    if name == "openrouter":
+        base_url = settings.openrouter_base_url
+        api_key = credential.api_key if credential else settings.openrouter_api_key
+    elif credential:
         base_url, api_key = (
             credential.base_url or settings.openai_base_url,
             credential.api_key,
