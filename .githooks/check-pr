@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pull request rules, run in CI. Mirrored in the frontend and backend repositories.
-#   PR_TITLE, PR_BRANCH, PR_BODY, PR_BASE_SHA, PR_HEAD_SHA come from the workflow.
+#   PR_TITLE, PR_BRANCH, PR_BASE, PR_BODY, PR_BASE_SHA, PR_HEAD_SHA come from the workflow.
 set -u
 
 hooks_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -12,8 +12,13 @@ title_file="$(mktemp)"
 printf '%s\n' "$PR_TITLE" > "$title_file"
 COMMIT_RULES=pr-title "$hooks_dir/commit-msg" "$title_file" || fail "PR title (above)."
 
-# 2. Branches: NNN-name for a feature, type/name for everything else.
-if ! [[ "$PR_BRANCH" =~ ^[0-9]{3}-[a-z0-9-]+$ ||
+# 2. Branches: NNN-name for a feature, type/name for everything else, all into develop.
+#    Only a release reaches main: a pull request from develop into main.
+if [ "$PR_BASE" = "main" ]; then
+  [ "$PR_BRANCH" = "develop" ] || fail "Only a release goes into main, from develop: target develop instead."
+elif [ "$PR_BASE" != "develop" ]; then
+  fail "Pull requests target develop (main only through a release), not '$PR_BASE'."
+elif ! [[ "$PR_BRANCH" =~ ^[0-9]{3}-[a-z0-9-]+$ ||
         "$PR_BRANCH" =~ ^(fix|docs|ci|chore|build|refactor|test)/[a-z0-9-]+$ ||
         "$PR_BRANCH" =~ ^dependabot/ ]]; then
   fail "Branch '$PR_BRANCH' must be 'NNN-name' (feature) or 'type/name'."
