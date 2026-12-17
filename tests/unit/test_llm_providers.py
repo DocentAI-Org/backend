@@ -4,6 +4,8 @@ import uuid
 from types import SimpleNamespace
 
 import anthropic
+import httpx
+import openai
 import pytest
 from pydantic import ValidationError
 
@@ -30,6 +32,10 @@ ENV = (
     "LLM_FEEDBACK_MODEL",
     "LLM_FEEDBACK_EFFORT",
     "LLM_PRICES",
+    "LLM_TUTOR_PROVIDER",
+    "LLM_TUTOR_MODEL",
+    "OPENROUTER_API_KEY",
+    "OPENROUTER_BASE_URL",
 )
 
 
@@ -87,16 +93,99 @@ def test_anthropic_cannot_make_embeddings(env) -> None:
         env(LLM_EMBEDDING_PROVIDER="anthropic")
 
 
+# --- OpenRouter (specs/026) ---------------------------------------------------------
+
+
+def test_openrouter_is_off_and_points_at_its_api_by_default(env) -> None:
+    settings = env()
+
+    assert settings.openrouter_api_key is None
+    assert settings.openrouter_base_url == "https://openrouter.ai/api/v1"
+
+
+def test_a_task_or_every_task_can_run_on_openrouter(env) -> None:
+    one = env(
+        OPENROUTER_API_KEY="sk-or-test",
+        LLM_TUTOR_PROVIDER="openrouter",
+        LLM_TUTOR_MODEL="meta-llama/llama-3.3-70b-instruct:free",
+    )
+    assert one.route("tutor") == Route(
+        "openrouter", "meta-llama/llama-3.3-70b-instruct:free", None
+    )
+    assert one.route("feedback").provider == "ollama"
+
+    every = env(OPENROUTER_API_KEY="sk-or-test", LLM_PROVIDER="openrouter")
+    assert {every.route(t).provider for t in ("tutor", "feedback", "review")} == {
+        "openrouter"
+    }
+
+
+@pytest.mark.parametrize(
+    "setting",
+    ["LLM_PROVIDER", "LLM_TUTOR_PROVIDER", "LLM_EMBEDDING_PROVIDER"],
+)
+def test_openrouter_without_its_key_refuses_to_start(env, setting) -> None:
+    with pytest.raises(ValidationError, match="OPENROUTER_API_KEY"):
+        env(**{setting: "openrouter"})
+
+
+def test_the_router_reaches_openrouter_with_its_address_and_key(env) -> None:
+    router = LLMRouter(
+        env(OPENROUTER_API_KEY="sk-or-server", LLM_PROVIDER="openrouter")
+    )
+    stored = CredentialAccess(
+        uuid.uuid4(), "openrouter", "Mine", None, "sk-or-stored-1234"
+    )
+
+    server = router._get("openrouter")._client
+    own = router._get("openrouter", stored)._client
+
+    assert isinstance(router._get("openrouter"), OpenAICompatProvider)
+    assert server.api_key == "sk-or-server"
+    assert own.api_key == "sk-or-stored-1234"
+    for client in (server, own):
+        assert str(client.base_url).startswith("https://openrouter.ai/api/v1")
+
+
+def test_an_openrouter_rate_limit_is_a_provider_failure() -> None:
+    request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    limited = openai.RateLimitError(
+        "Rate limit exceeded",
+        response=httpx.Response(429, request=request),
+        body=None,
+    )
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=FakeMessages(error=limited))
+    )
+
+    with pytest.raises(LLMError):
+        OpenAICompatProvider(client=client).complete_json(
+            model="x/y:free", system="s", messages=[], temperature=0.2
+        )
+
+
+def test_the_health_check_asks_openrouter_when_the_tutor_uses_it(env) -> None:
+    ollama, openrouter = FakeProvider(), FakeProvider()
+    openrouter.reachable = False
+    router = LLMRouter(
+        env(OPENROUTER_API_KEY="sk-or-test", LLM_TUTOR_PROVIDER="openrouter"),
+        providers={"ollama": ollama, "openrouter": openrouter},
+    )
+
+    assert router.is_reachable() is False
+
+
 class FakeProvider:
     def __init__(self) -> None:
         self.calls: list[dict] = []
+        self.reachable = True
 
     def complete_json(self, **kwargs) -> ChatResult:
         self.calls.append(kwargs)
         return ChatResult({"ok": True}, kwargs["model"], 1, 1)
 
     def is_reachable(self, model: str) -> bool:
-        return True
+        return self.reachable
 
 
 def test_the_router_sends_each_task_to_its_provider(env) -> None:
