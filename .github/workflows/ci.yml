@@ -45,3 +45,14 @@ jobs:
       # Postgres + pgvector with every migration applied; the tests need nothing else.
       - run: supabase db start
       - run: uv run pytest --cov
+
+  # After the checks pass on a push: develop deploys staging, main production (spec 027).
+  deploy:
+    needs: checks
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
+    secrets: inherit
