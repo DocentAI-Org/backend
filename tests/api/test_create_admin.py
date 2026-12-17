@@ -1,10 +1,11 @@
 """The first admin of an environment (spec 027, US5, research R11)."""
 
 import pytest
-from scripts.create_admin import AdminRefused, create_admin, read_inputs
 from sqlalchemy import func, select
 
+from app.core.errors import ApiError
 from app.models import Profile
+from scripts.create_admin import AdminRefused, create_admin, read_inputs, run
 from tests.conftest import make_token
 
 EMAIL = "first-admin@example.org"
@@ -70,3 +71,38 @@ def test_reads_email_and_password_from_the_environment() -> None:
     environ = {"ADMIN_EMAIL": f" {EMAIL} ", "ADMIN_PASSWORD": "initial-password"}
 
     assert read_inputs(environ) == (EMAIL, "initial-password")
+
+
+ENVIRON = {"ADMIN_EMAIL": EMAIL, "ADMIN_PASSWORD": "initial-password"}
+
+
+def test_run_says_when_the_admin_exists(session_factory, auth_admin, capsys) -> None:
+    assert run(ENVIRON, session_factory, auth_admin) == 0
+    assert run(ENVIRON, session_factory, auth_admin) == 0
+
+    out = capsys.readouterr().out
+    assert "Admin created." in out
+    assert "The admin exists already." in out
+    assert EMAIL not in out
+
+
+class RefusingAuthAdmin:
+    """Supabase refusing the account, e.g. a password too weak for the project."""
+
+    def create_user(self, email: str, password: str, display_name: str):
+        raise ApiError(409, "email_taken", "An account with this email already exists.")
+
+    def delete_user(self, user_id) -> None:  # pragma: no cover - not used
+        raise AssertionError
+
+
+def test_run_reports_a_refusal_from_auth_without_a_traceback(
+    session_factory, capsys
+) -> None:
+    code = run(ENVIRON, session_factory, RefusingAuthAdmin())
+
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "Supabase Auth refused the account" in err
+    assert "password" in err
+    assert "initial-password" not in err
