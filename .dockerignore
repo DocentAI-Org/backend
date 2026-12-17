@@ -1,0 +1,7 @@
+# Only what the image needs; never .env or other local files.
+*
+!app
+!pyproject.toml
+!uv.lock
+!BUILD_COMMIT
+**/__pycache__
