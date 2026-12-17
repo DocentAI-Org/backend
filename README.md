@@ -147,7 +147,9 @@ Railway's own check only waits for the new container to answer, so a deployment 
 wrong setting (database, model or Storage not `ok`) is already serving when step 3 fails
 the run: then roll back (below) and fix the setting.
 
-Deployments to one environment wait for each other; a running one is never cancelled. The
+Deployments to one environment wait for each other, and the operations below wait for
+them; a running one is never cancelled. A run whose commit is no longer the branch's latest
+deploys nothing: the newer commit's own run does. The
 same image runs locally:
 
 ```bash
@@ -213,7 +215,9 @@ docker run --rm -p 8000:8000 --env-file .env -e GIT_COMMIT=$(git rev-parse HEAD)
    Supabase (Authentication → Users) and run again.
 6. **Sample data** (staging only): the same workflow with `seed` (or `seed-reset`, which
    builds it again, e.g. after a run stopped by the model provider's daily limit). Every
-   sample account it creates gets `SEED_PASSWORD` (existing ones keep theirs).
+   sample account it creates gets `SEED_PASSWORD` (existing ones keep theirs), the sample
+   admin `admin@docentai.local` included: share it only with people who may act as admin
+   on staging.
 
 No secret value goes in this repository, the image or a log.
 
