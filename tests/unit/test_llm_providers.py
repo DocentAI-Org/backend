@@ -244,7 +244,9 @@ class FakeEmbeddings:
         return SimpleNamespace(data=[SimpleNamespace(index=0, embedding=[0.1] * 1024)])
 
 
-def recorded_requests(router: LLMRouter, name: str) -> tuple[dict, dict]:
+def recorded_requests(
+    router: LLMRouter, name: str, credential: CredentialAccess | None = None
+) -> tuple[dict, dict]:
     """The chat and embedding requests the router's own provider for `name` sends."""
     reply = SimpleNamespace(
         choices=[SimpleNamespace(message=SimpleNamespace(content="{}"))],
@@ -252,7 +254,7 @@ def recorded_requests(router: LLMRouter, name: str) -> tuple[dict, dict]:
         usage=None,
     )
     completions, embeddings = FakeMessages(reply), FakeEmbeddings()
-    provider = router._get(name)
+    provider = router._get(name, credential)
     provider._client = SimpleNamespace(
         chat=SimpleNamespace(completions=completions), embeddings=embeddings
     )
@@ -267,8 +269,12 @@ def test_openrouter_requests_ask_for_providers_that_keep_no_data(env) -> None:
     chat, embedding = recorded_requests(router, "openrouter")
     local_chat, local_embedding = recorded_requests(router, "ollama")
 
+    stored = CredentialAccess(uuid.uuid4(), "openrouter", "Mine", None, "sk-or-1234")
+    own_chat, own_embedding = recorded_requests(router, "openrouter", stored)
+
     deny = {"provider": {"data_collection": "deny"}}
-    assert chat["extra_body"] == deny and embedding["extra_body"] == deny
+    for request in (chat, embedding, own_chat, own_embedding):
+        assert request["extra_body"] == deny
     assert "extra_body" not in local_chat and "extra_body" not in local_embedding
 
 
