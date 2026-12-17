@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import httpx
 import pytest
+
 from scripts.check_health import main, verdict, wait
 
 COMMIT = "3f9c2e1a"
