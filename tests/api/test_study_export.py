@@ -2,12 +2,16 @@
 
 import csv
 import io
+import uuid
 import zipfile
 
 import pytest
+from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.models import Conversation, ExerciseSubmission, Quiz
 from app.services.interactions import student_ref
+from app.services.study_export import row_ref, study_ref
 from tests.api.helpers import (
     COVERED_QUESTION,
     ask,
@@ -189,3 +193,30 @@ def test_a_course_filter_and_a_stable_study_ref(
             ]
         )
     )
+
+
+def test_exported_ids_do_not_lead_back_to_the_app(client, db, admin, study) -> None:
+    room, _ = study
+    first = unpack(export(client, admin, room.course_id))
+    again = unpack(export(client, admin, room.course_id))
+
+    for name, column, model in (
+        ("messages.csv", "conversation_id", Conversation),
+        ("exercises.csv", "submission_id", ExerciseSubmission),
+        ("quiz_items.csv", "quiz_id", Quiz),
+    ):
+        stored = db.scalars(select(model.id).where(model.course_id == room.course_id))
+        ids = [row[column] for row in first[name]]
+        assert ids and not set(ids) & {str(i) for i in stored}, name
+        assert ids == [row[column] for row in again[name]], name
+    # The rows of one conversation and of one quiz still go together.
+    assert len({m["conversation_id"] for m in first["messages.csv"]}) == 1
+    assert len({i["quiz_id"] for i in first["quiz_items.csv"]}) == 1
+
+
+def test_each_kind_of_id_has_its_own_hash() -> None:
+    settings, same = get_settings(), uuid.uuid4()
+
+    refs = {row_ref(settings, k, same) for k in ("conversation", "submission", "quiz")}
+
+    assert len(refs | {study_ref(settings, same)}) == 4
