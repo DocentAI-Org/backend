@@ -5,14 +5,15 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.errors import ApiError, not_found
+from app.core.types import InteractionKind
 from app.llm.client import LLMClient, LLMError
 from app.llm.prompts import load_labels, load_prompt
 from app.models import (
@@ -32,6 +33,10 @@ logger = logging.getLogger(__name__)
 ReplyKind = Literal["answer", "hint", "no_source"]
 REPLY_KINDS = {"answer", "hint"}
 HISTORY_CHARS = 1000
+# Two searches, an answer and its correction, each tried twice by the provider's client.
+MODEL_ATTEMPTS = 8
+# Between giving up on a reply and letting the student retry it.
+RETRY_MARGIN = timedelta(minutes=1)
 
 
 # --- Views shared with the teacher review --------------------------------------
@@ -250,6 +255,57 @@ def _history(
     return list(reversed(rows))
 
 
+def _longest_reply(settings: Settings) -> timedelta:
+    return timedelta(seconds=MODEL_ATTEMPTS * settings.llm_timeout_seconds)
+
+
+def _too_late(settings: Settings, started: float) -> bool:
+    """The question may already belong to a retry: this attempt must not touch it."""
+    return time.perf_counter() - started >= _longest_reply(settings).total_seconds()
+
+
+def is_abandoned(
+    settings: Settings,
+    conversation: Conversation,
+    messages: list[Message],
+    message: Message,
+) -> bool:
+    """A question nobody is answering any more: the process died, or could not reach the
+    database to say that it failed. It was charged, and has no later reply."""
+    if message.author != "student" or message.status != "sent":
+        return False
+    # Every attempt, retries included, sets the conversation's last_message_at.
+    last_attempt = max(message.created_at, conversation.last_message_at)
+    if datetime.now(UTC) - last_attempt < _longest_reply(settings) + RETRY_MARGIN:
+        return False
+    return not any(
+        m.author == "tutor" and m.created_at > message.created_at for m in messages
+    )
+
+
+def message_to_retry(
+    session: Session,
+    settings: Settings,
+    conversation: Conversation,
+    message_id: uuid.UUID,
+) -> Message:
+    # Locked so two concurrent retries cannot both pass the checks.
+    message = session.get(Message, message_id, with_for_update=True)
+    if (
+        message is None
+        or message.conversation_id != conversation.id
+        or message.author != "student"
+    ):
+        raise not_found("Failed message")
+    if message.status != "failed":
+        # A retry that held the lock has just set last_message_at.
+        session.refresh(conversation)
+        messages = conversation_messages(session, conversation.id)
+        if not is_abandoned(settings, conversation, messages, message):
+            raise not_found("Failed message")
+    return message
+
+
 def _next_hint_number(history: list[Message]) -> int:
     count = 0
     for message in reversed(history):
@@ -317,6 +373,21 @@ def ensure_can_message(
     return tutor_settings
 
 
+def ensure_still_allowed(
+    session: Session, settings: Settings, enrolment: Enrolment
+) -> None:
+    """After a model call, before storing its reply: meanwhile the student may have been
+    erased, withdrawn their consent or lost the course."""
+    consent.require(session, settings, enrolment.student_id)
+    status = session.scalar(
+        select(Enrolment.status).where(Enrolment.id == enrolment.id)
+    )
+    if status != "active":
+        raise ApiError(
+            403, "enrolment_revoked", "Your enrolment in this course was revoked."
+        )
+
+
 def reserve_or_raise(
     session: Session, settings: Settings, ai: InEffect, enrolment: Enrolment, task: str
 ) -> allowance.Reservation:
@@ -366,7 +437,18 @@ def send_message(
 ) -> schemas.TutorExchange:
     tutor_settings = ensure_can_message(session, settings, enrolment, request_solution)
     ai = ai_settings.in_effect(session, settings, enrolment.course_id)
-    reservation = reserve_or_raise(session, settings, ai, enrolment, "tutor")
+    if retry_of is not None and retry_of.status == "sent":
+        # Abandoned: its first attempt is still charged.
+        reservation = allowance.taken_at(
+            settings,
+            ai,
+            enrolment.student_id,
+            enrolment.course_id,
+            retry_of.created_at,
+            retry_of.counts_toward_limit,
+        )
+    else:
+        reservation = reserve_or_raise(session, settings, ai, enrolment, "tutor")
 
     if retry_of is None:
         student_message = Message(
@@ -381,7 +463,9 @@ def send_message(
         student_message = retry_of
     student_message.status = "sent"
     student_message.counts_toward_limit = reservation.period_start is not None
+    conversation.last_message_at = datetime.now(UTC)
     session.flush()
+    message_id = student_message.id
     # The reservation and the question are kept even if the model call is slow.
     session.commit()
 
@@ -402,14 +486,19 @@ def send_message(
     except Exception as exc:
         # Whatever went wrong after the commit, the student is not charged and
         # can retry (FR-061).
-        if not isinstance(exc, LLMError):
-            logger.exception("Tutor reply failed for message %s", student_message.id)
-        _fail(session, settings, enrolment, student_message, reservation, started)
+        if not isinstance(exc, (LLMError, ApiError)):
+            logger.exception("Tutor reply failed for message %s", message_id)
+        if _too_late(settings, started):
+            session.rollback()
+        else:
+            _fail(session, settings, message_id, text, reservation, started)
+        if isinstance(exc, ApiError):
+            raise
         raise ApiError(
             503,
             "tutor_unavailable",
             "The tutor could not answer. The message did not count.",
-            {"message_id": str(student_message.id)},
+            {"message_id": str(message_id)},
         ) from None
 
 
@@ -491,6 +580,9 @@ def _reply(
     focus = adaptation.focus(
         session, settings, enrolment.course_id, enrolment.student_id
     )
+    note = adaptation.prompt_note(session, settings, focus)
+    # No connection is held while the model answers.
+    session.commit()
     answered = (
         _ask_model(
             llm,
@@ -501,11 +593,14 @@ def _reply(
             history,
             hits,
             student_message.text,
-            adaptation.prompt_note(session, settings, focus),
+            note,
         )
         if hits
         else _ModelReply(GroundedReply("no_source", ""))
     )
+    if _too_late(settings, started):
+        raise LLMError("The reply took too long.")
+    ensure_still_allowed(session, settings, enrolment)
     reply = answered.reply
     latency_ms = int((time.perf_counter() - started) * 1000)
     cited_hits = [hits[i] for i in reply.cited_indexes]
@@ -559,28 +654,46 @@ def _reply(
 def _fail(
     session: Session,
     settings: Settings,
-    enrolment: Enrolment,
-    student_message: Message,
+    message_id: uuid.UUID,
+    text: str,
     reservation: allowance.Reservation,
     started: float,
 ) -> None:
     session.rollback()
     allowance.release(session, reservation)
-    student_message.status = "failed"
-    student_message.counts_toward_limit = False
+    session.execute(
+        update(Message)
+        .where(Message.id == message_id)
+        .values(status="failed", counts_toward_limit=False)
+    )
+    record_failure(session, settings, reservation, "chat", text, started)
+    session.commit()
+
+
+def record_failure(
+    session: Session,
+    settings: Settings,
+    reservation: allowance.Reservation,
+    kind: InteractionKind,
+    question: str,
+    started: float,
+) -> None:
+    """Not for a student who was erased or withdrew their consent meanwhile: nothing
+    deletes the log of an erased student later."""
+    if not consent.status(session, settings, reservation.student_id).given:
+        return
     interactions.record(
         session,
         settings,
-        course_id=enrolment.course_id,
-        student_id=enrolment.student_id,
-        kind="chat",
-        question=student_message.text,
+        course_id=reservation.course_id,
+        student_id=reservation.student_id,
+        kind=kind,
+        question=question,
         fragment_ids=[],
         outcome="error",
         latency_ms=int((time.perf_counter() - started) * 1000),
         error_code="tutor_unavailable",
     )
-    session.commit()
 
 
 def list_conversations(
@@ -619,13 +732,19 @@ def list_conversations(
 
 
 def conversation_view(
-    session: Session, conversation: Conversation
+    session: Session, settings: Settings, conversation: Conversation
 ) -> schemas.Conversation:
+    messages = conversation_messages(session, conversation.id)
+    views = []
+    for message in messages:
+        view = message_view(message)
+        if is_abandoned(settings, conversation, messages, message):
+            # So the student sees that it failed and is offered the retry.
+            view.status = "failed"
+        views.append(view)
     return schemas.Conversation(
         id=conversation.id,
         started_at=conversation.started_at,
         last_message_at=conversation.last_message_at,
-        messages=[
-            message_view(m) for m in conversation_messages(session, conversation.id)
-        ],
+        messages=views,
     )
