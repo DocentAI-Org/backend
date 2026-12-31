@@ -19,6 +19,7 @@ from tests.api.helpers import (
 )
 from tests.api.test_ai_settings import NO_MODELS
 from tests.api.test_course_tags import TAGS, new_tag
+from tests.api.test_course_test_setup import set_phase
 from tests.api.test_course_test_taking import answers, ready, submit  # noqa: F401  (fixture)
 from tests.api.test_list_tools import join
 from tests.api.test_mistake_review import REVIEW, allowance_used, ask_review
@@ -235,6 +236,24 @@ def test_submitting_the_test_twice_at_once_counts_once(
 
     assert second.status_code == 409
     assert second.json()["error"]["code"] == "test_already_done"
+
+
+def test_opening_a_test_twice_at_once_opens_it(
+    client,
+    teacher,
+    ready,  # noqa: F811  (the imported fixture)
+    just_before,
+) -> None:
+    room, _ = ready
+
+    def open_it():
+        return set_phase(client, teacher, room.course_id, "post", "open")
+
+    with just_before("INSERT INTO test_phases", open_it):
+        second = open_it()
+
+    assert second.status_code == 200, second.text
+    assert second.json()["status"] == "open"
 
 
 def test_asking_for_a_review_twice_at_once_asks_the_model_once(

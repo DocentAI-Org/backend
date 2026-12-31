@@ -9,6 +9,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -45,12 +46,12 @@ def _questions(session: Session, course_id: uuid.UUID) -> list[TestQuestion]:
 
 
 def _phase(session: Session, course_id: uuid.UUID, phase: Phase) -> TestPhase:
-    row = session.get(TestPhase, (course_id, phase))
-    if row is None:
-        row = TestPhase(course_id=course_id, phase=phase, status="not_open")
-        session.add(row)
-        session.flush()
-    return row
+    session.execute(
+        insert(TestPhase)
+        .values(course_id=course_id, phase=phase)
+        .on_conflict_do_nothing()
+    )
+    return session.get_one(TestPhase, (course_id, phase))
 
 
 def _locked(session: Session, course_id: uuid.UUID) -> bool:
