@@ -1,5 +1,6 @@
 """US1 — the minimal admin area (FR-013)."""
 
+from app.core.errors import ApiError
 from app.models import Profile
 
 
@@ -80,3 +81,48 @@ def test_admin_lists_courses(client, admin, teacher) -> None:
     )
     assert course["teacher_name"] == "Prof. Elena Ruiz"
     assert course["student_count"] == 0
+
+
+def test_a_failed_batch_leaves_no_accounts_behind(
+    client, admin, auth_admin, monkeypatch
+) -> None:
+    create, created = auth_admin.create_user, []
+
+    def fail_third(email: str, password: str, display_name: str):
+        if len(created) == 2:
+            raise ApiError(503, "auth_unavailable", "Unreachable.")
+        created.append(create(email, password, display_name))
+        return created[-1]
+
+    monkeypatch.setattr(auth_admin, "create_user", fail_third)
+
+    response = client.post(
+        "/v1/admin/students/pseudonymous", headers=admin.headers, json={"count": 5}
+    )
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "auth_unavailable"
+    assert auth_admin.deleted == created
+
+
+def test_a_teacher_that_cannot_be_saved_frees_the_email(
+    client, admin, auth_admin, monkeypatch, caplog
+) -> None:
+    def no_profile(*_args):
+        raise ApiError(503, "auth_unavailable", "The new account has no profile.")
+
+    monkeypatch.setattr("app.services.accounts._load_profile", no_profile)
+    body = {"email": "elena@example.org", "display_name": "Prof. Elena"}
+
+    response = client.post("/v1/admin/teachers", headers=admin.headers, json=body)
+
+    assert response.status_code == 503
+    assert len(auth_admin.deleted) == 1
+
+    # The first error is the one returned, even when undoing fails too.
+    auth_admin.fail_with = ApiError(503, "other", "Unreachable.")
+    response = client.post("/v1/admin/teachers", headers=admin.headers, json=body)
+
+    assert response.json()["error"]["code"] == "auth_unavailable"
+    assert "1 accounts" in caplog.text
+    assert "elena" not in caplog.text.lower()

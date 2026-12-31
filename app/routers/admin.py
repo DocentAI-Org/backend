@@ -57,7 +57,7 @@ router = APIRouter(
     prefix="/admin",
     tags=["admin"],
     dependencies=[Depends(require_role("admin"))],
-    responses=error_responses(401, 403),
+    responses=error_responses(401, 403, 503),
 )
 
 AuthAdmin = Annotated[AuthAdminClient, Depends(get_auth_admin)]
@@ -144,7 +144,9 @@ def list_courses(
 @router.get(
     "/evaluation-set",
     response_model=Page[EvaluationItem],
-    summary="Teacher flags and corrections for the evaluation set (no student data)",
+    summary="Teacher corrections for the evaluation set, of consenting students",
+    description="Each with the question and the answer as they were written, which are "
+    "free text, and without the student's name or id.",
 )
 def evaluation_set(session: DbSession, page: Pagination) -> Page[EvaluationItem]:
     items, total = review.evaluation_set(session, page.limit, page.offset)

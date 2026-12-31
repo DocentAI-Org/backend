@@ -19,6 +19,7 @@ from app.models import (
 )
 from app.schemas import review as schemas
 from app.services import exercises, tutor
+from app.services.study_export import consenting_students
 
 
 def flag_view(flag: TeacherFlag | None) -> schemas.TeacherFlag | None:
@@ -222,11 +223,21 @@ def delete_flag(session: Session, flag: TeacherFlag | None) -> None:
 def evaluation_set(
     session: Session, limit: int, offset: int
 ) -> tuple[list[schemas.EvaluationItem], int]:
-    """Flags and corrections for the evaluation set (§4.4); no student data."""
-    total = session.scalar(select(func.count(TeacherFlag.id))) or 0
-    flags = session.scalars(
+    """Flags and corrections for the evaluation set (§4.4), on the work of students who
+    consent now: the questions and answers as written, without who wrote them."""
+    author = func.coalesce(Conversation.student_id, ExerciseSubmission.student_id)
+    query = (
         select(TeacherFlag)
-        .order_by(TeacherFlag.created_at.desc(), TeacherFlag.id)
+        .outerjoin(Message, Message.id == TeacherFlag.message_id)
+        .outerjoin(Conversation, Conversation.id == Message.conversation_id)
+        .outerjoin(
+            ExerciseSubmission, ExerciseSubmission.id == TeacherFlag.submission_id
+        )
+        .where(author.in_(consenting_students(session)))
+    )
+    total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
+    flags = session.scalars(
+        query.order_by(TeacherFlag.created_at.desc(), TeacherFlag.id)
         .limit(limit)
         .offset(offset)
     ).all()

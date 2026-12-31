@@ -1,7 +1,10 @@
 """Account provisioning by admins (FR-013, FR-014, research R8)."""
 
+import logging
 import secrets
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Literal
 
 from sqlalchemy import func, select
@@ -13,6 +16,8 @@ from app.core.search import matches
 from app.integrations.auth_admin import AuthAdminClient
 from app.models import Course, Enrolment, Profile
 from app.schemas.admin import AdminCourse, PseudonymousAccount
+
+logger = logging.getLogger(__name__)
 
 # No ambiguous characters (0/O, 1/I/L) so codes can be read aloud or copied by hand.
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -34,6 +39,32 @@ def _load_profile(session: Session, user_id: uuid.UUID) -> Profile:
     return profile
 
 
+@contextmanager
+def _all_or_none(
+    session: Session, auth_admin: AuthAdminClient
+) -> Iterator[list[uuid.UUID]]:
+    """Commits the profiles of the accounts added to the list or, on any failure,
+    deletes those accounts: Auth keeps each one as soon as it is created."""
+    created: list[uuid.UUID] = []
+    try:
+        yield created
+        session.commit()
+    except Exception:
+        # Before the deletions, which cascade to profiles this transaction may lock.
+        session.rollback()
+        left = 0
+        for user_id in created:
+            try:
+                auth_admin.delete_user(user_id)
+            except Exception:
+                left += 1
+        if left:
+            logger.warning(
+                "Could not delete %d accounts of a creation that failed", left
+            )
+        raise
+
+
 def create_teacher(
     session: Session,
     auth_admin: AuthAdminClient,
@@ -42,11 +73,12 @@ def create_teacher(
     password: str | None,
 ) -> tuple[Profile, str]:
     initial_password = password or generate_password()
-    user_id = auth_admin.create_user(email.lower(), initial_password, display_name)
-    profile = _load_profile(session, user_id)
-    profile.role = "teacher"
-    profile.display_name = display_name
-    session.flush()
+    with _all_or_none(session, auth_admin) as created:
+        user_id = auth_admin.create_user(email.lower(), initial_password, display_name)
+        created.append(user_id)
+        profile = _load_profile(session, user_id)
+        profile.role = "teacher"
+        profile.display_name = display_name
     return profile, initial_password
 
 
@@ -54,20 +86,24 @@ def create_pseudonymous_students(
     session: Session, auth_admin: AuthAdminClient, settings: Settings, count: int
 ) -> list[PseudonymousAccount]:
     accounts: list[PseudonymousAccount] = []
-    for _ in range(count):
-        code = _unused_pseudonym_code(session)
-        password = generate_password()
-        email = f"{code.lower()}@{settings.pseudonym_email_domain}"
-        user_id = auth_admin.create_user(email, password, code)
-        profile = _load_profile(session, user_id)
-        profile.pseudonym_code = code
-        profile.display_name = code
-        # The synthetic auth email is not personal data and is not shown anywhere.
-        profile.email = None
-        session.flush()
-        accounts.append(
-            PseudonymousAccount(user_id=user_id, code=code, initial_password=password)
-        )
+    with _all_or_none(session, auth_admin) as created:
+        for _ in range(count):
+            code = _unused_pseudonym_code(session)
+            password = generate_password()
+            email = f"{code.lower()}@{settings.pseudonym_email_domain}"
+            user_id = auth_admin.create_user(email, password, code)
+            created.append(user_id)
+            profile = _load_profile(session, user_id)
+            profile.pseudonym_code = code
+            profile.display_name = code
+            # The synthetic auth email is not personal data and is not shown anywhere.
+            profile.email = None
+            session.flush()
+            accounts.append(
+                PseudonymousAccount(
+                    user_id=user_id, code=code, initial_password=password
+                )
+            )
     return accounts
 
 
