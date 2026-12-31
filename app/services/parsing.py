@@ -240,23 +240,31 @@ def _sections_from_starts(
 
 def _unique(names: list[str]) -> list[str]:
     seen = Counter[str]()
+    taken: set[str] = set()
     result = []
     for name in names:
         seen[name] += 1
-        result.append(name if seen[name] == 1 else f"{name} ({seen[name]})")
+        candidate = name if seen[name] == 1 else f"{name} ({seen[name]})"
+        # The document may have its own "Ejercicios (2)".
+        while candidate in taken:
+            seen[name] += 1
+            candidate = f"{name} ({seen[name]})"
+        taken.add(candidate)
+        result.append(candidate)
     return result
 
 
 def _by_headings(blocks: list[tuple[str | None, str]]) -> ParsedDocument:
-    """`blocks` are (heading, None) or (None, paragraph) in document order."""
-    sections: list[Section] = []
+    """`blocks` are (heading, None) or (None, paragraph) in document order. Repeated
+    headings are numbered, as in a PDF."""
+    found: list[tuple[str, str]] = []
     current = PREFACE_SECTION
     paragraphs: list[str] = []
 
     def close() -> None:
         text = "\n\n".join(p for p in paragraphs if p.strip()).strip()
         if text:
-            sections.append(Section(current, f"§ {current}", text))
+            found.append((current, text))
 
     for heading, paragraph in blocks:
         if heading is not None:
@@ -265,22 +273,73 @@ def _by_headings(blocks: list[tuple[str | None, str]]) -> ParsedDocument:
         else:
             paragraphs.append(paragraph)
     close()
+    names = _unique([heading for heading, _ in found])
+    sections = [
+        Section(name, f"§ {name}", text)
+        for name, (_, text) in zip(names, found, strict=True)
+    ]
     return ParsedDocument(sections=sections, page_count=len(sections))
+
+
+def _docx_paragraph(paragraph) -> str:
+    """The paragraph's text with its equations, which python-docx leaves out."""
+    from docx.oxml.ns import nsmap
+
+    from app.services.equations import equation_text
+
+    return "".join(
+        equation_text(e) if e.tag.startswith(f"{{{nsmap['m']}}}") else e.text
+        for e in paragraph._p.xpath("w:r | w:hyperlink | m:oMath | m:oMathPara")
+    ).strip()
+
+
+def _docx_table(table) -> list[str]:
+    """One text per row, so that a long table is not cut inside a row. A merged cell
+    is read once; a table of one cell is a box around ordinary paragraphs."""
+    from docx.table import _Cell
+
+    rows = []
+    for row in table.rows:
+        cells = [
+            [] if tc.vMerge == "continue" else _docx_texts(_Cell(tc, table))
+            for tc in row._tr.tc_lst
+        ]
+        if len(cells) == 1:
+            rows.extend(cells[0])
+        elif any(cells):
+            rows.append(" | ".join(" ".join(texts) for texts in cells))
+    return rows
+
+
+def _docx_texts(cell) -> list[str]:
+    from docx.table import Table
+
+    texts = []
+    for item in cell.iter_inner_content():
+        if isinstance(item, Table):
+            texts.extend(_docx_table(item))
+        elif text := _docx_paragraph(item):
+            texts.append(text)
+    return texts
 
 
 def _parse_docx(content: bytes) -> ParsedDocument:
     from docx import Document
+    from docx.table import Table
 
     try:
         document = Document(io.BytesIO(content))
     except Exception as exc:  # BadZipFile, PackageNotFoundError, lxml errors...
         raise ParsingError("unsupported_format") from exc
     blocks: list[tuple[str | None, str]] = []
-    for paragraph in document.paragraphs:
-        text = paragraph.text.strip()
+    for item in document.iter_inner_content():
+        if isinstance(item, Table):
+            blocks.extend((None, text) for text in _docx_table(item))
+            continue
+        text = _docx_paragraph(item)
         if not text:
             continue
-        style = (paragraph.style.name if paragraph.style is not None else "") or ""
+        style = (item.style.name if item.style is not None else "") or ""
         if style.startswith(("Heading", "Título", "Title")):
             blocks.append((text, ""))
         else:

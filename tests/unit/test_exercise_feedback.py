@@ -1,5 +1,7 @@
 """Validation of the model's exercise feedback (spec 003 FR-002)."""
 
+import pytest
+
 from app.services.exercises import validate_feedback, without_fragment_refs
 
 CODES = {"procedural", "conceptual"}
@@ -72,8 +74,53 @@ def test_fragment_ids_are_removed_from_the_explanation() -> None:
     )
 
 
-def test_replaced_references_keep_spanish_contractions() -> None:
-    assert (
-        without_fragment_refs("Sigue los pasos de F1 y vuelve a F2.")
-        == "Sigue los pasos del material y vuelve al material."
+def test_replaced_references_read_as_spanish() -> None:
+    for text, expected in (
+        (
+            "Sigue los pasos del fragmento F1 y vuelve al fragmento F2.",
+            "Sigue los pasos del material y vuelve al material.",
+        ),
+        (
+            "Los fragmentos F1 y F2 lo explican.",
+            "Los fragmentos del material lo explican.",
+        ),
+        ("El fragmento F1 lo explica.", "El material lo explica."),
+        ("Quita el paréntesis (ver F1, F2).", "Quita el paréntesis."),
+        ("Quita el paréntesis [F1].", "Quita el paréntesis."),
+        ("Quita el paréntesis (según el fragmento F2).", "Quita el paréntesis."),
+        ("Quita el paréntesis; véase el fragmento F3.", "Quita el paréntesis."),
+    ):
+        assert without_fragment_refs(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Dos fuerzas F1 = 3 N y F2 = 4 N forman un ángulo recto.",
+        "¿Qué proporción sale en la F2 al cruzar dos plantas de la F1?",
+        "Calcula la resultante de F1 y F2.",
+        "La celda =SUMA(F1) suma el rango; pulsa F1 para la ayuda.",
+        # A name used in the sentence is not a reference in its parentheses either.
+        "Si F1 = 3 N, la fuerza menor (F1) apunta al norte.",
+    ],
+)
+def test_names_that_look_like_fragment_ids_are_kept(text: str) -> None:
+    assert without_fragment_refs(text) == text
+
+
+@pytest.mark.parametrize("content", ["F1 = 3 N", "La fuerza F₁", r"\(F_{1}\)", "F_1"])
+def test_ids_named_in_the_content_are_kept(content: str) -> None:
+    text = "La fuerza mayor (F1) gana, según el material (F2)."
+
+    assert without_fragment_refs(text, content) == (
+        "La fuerza mayor (F1) gana, según el material."
     )
+
+
+def test_feedback_keeps_the_names_of_the_exercise() -> None:
+    reply = {**REPLY, "explanation": "La fuerza vertical (F1) se resta (F2)."}
+
+    feedback = validate_feedback(reply, 2, 2, CODES, "F1 = 3 N")
+
+    assert feedback is not None
+    assert feedback.explanation == "La fuerza vertical (F1) se resta."

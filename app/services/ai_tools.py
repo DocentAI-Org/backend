@@ -141,7 +141,11 @@ def _feedback(
         route=ai.route("feedback"),
     )
     feedback = exercises.validate_feedback(
-        result.data, len(hits), len(topics), {t.code for t in error_types}
+        result.data,
+        len(hits),
+        len(topics),
+        {t.code for t in error_types},
+        tutor.content_text(hits, problem, answer),
     )
     if feedback is None:
         return "not_assessed", "", len(hits), result

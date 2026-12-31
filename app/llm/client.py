@@ -19,8 +19,20 @@ from app.llm.credentials import CredentialAccess
 _ESCAPE = re.compile(r'(\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt]))|\\', re.S)
 # Math delimiters only; `$` is common in prices (spec 010 FR-002).
 _MATH = re.compile(r"\\\(.*?\\\)|\\\[.*?\\\]", re.S)
-# \frac, \times, \neq, \rightarrow, \beta read as JSON escapes.
-_ESCAPED_COMMAND = re.compile(r"[\b\f\n\r\t](?=[a-zA-Z])")
+# \frac, \times, \neq, \rightarrow, \beta read as JSON escapes. A line break or a tab is
+# also real text in a formula, so only the rest of a known command restores them.
+_ESCAPED_COMMAND = re.compile(
+    r"(?:\n(?:abla|atural|earrow|eg|eq|ewline|exists|geq|geqslant|gtr|leftarrow|leq"
+    r"|leqslant|less|mid|onumber|ot|otag|otin|parallel|rightarrow|sim|subseteq"
+    r"|supseteq|warrow)"
+    # After a \\ these are a new line that starts with a variable.
+    r"|(?<!\\)\n(?:e|u)"
+    r"|\r(?:angle|brace|brack|ceil|floor|ho|ight|ightarrow|ightharpoondown"
+    r"|ightharpoonup|ightleftarrows|ightleftharpoons|m|times|vert|Vert)"
+    r"|\t(?:ag|an|anh|au|binom|ext|extbf|extcolor|extit|extnormal|extrm|extsf|extstyle"
+    r"|exttt|frac|g|herefore|heta|hickapprox|hicksim|hinspace|ilde|imes|o|op|riangle"
+    r"|riangledown|riangleleft|riangleq|riangleright|woheadrightarrow))(?![a-zA-Z])"
+)
 _COMMAND_LETTER = {"\b": "b", "\f": "f", "\n": "n", "\r": "r", "\t": "t"}
 
 
@@ -29,7 +41,8 @@ _ESCAPED_COMMAND_ANYWHERE = re.compile(r"[\b\f](?=[a-zA-Z])")
 
 
 def _command(match: re.Match[str]) -> str:
-    return "\\" + _COMMAND_LETTER[match.group(0)]
+    text = match.group(0)
+    return "\\" + _COMMAND_LETTER[text[0]] + text[1:]
 
 
 def _restore_math(value: Any) -> Any:
@@ -55,7 +68,7 @@ def parse_json_reply(content: str) -> dict[str, Any]:
     without a JSON mode may wrap it in a code fence or a sentence (spec 014)."""
     data = _json_object(content)
     if data is None and "{" in content:
-        data = _json_object(content[content.index("{") : content.rindex("}") + 1])
+        data = _json_object(content[content.index("{") : content.rfind("}") + 1])
     return _restore_math(data) if isinstance(data, dict) else {}
 
 

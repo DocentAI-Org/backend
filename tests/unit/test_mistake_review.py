@@ -57,3 +57,14 @@ def test_practice_that_repeats_the_students_exercise_is_dropped() -> None:
     }
     review = validate_review(reply, fragment_count=2, statement=STATEMENT)
     assert review is not None and review.practice == ["Resuelve 5(x + 1) = 10"]
+
+
+def test_names_in_the_exercise_that_look_like_fragment_ids_are_kept() -> None:
+    reply = REPLY | {
+        "explanation": "La fuerza vertical (F1) se resta (F2).",
+        "worked_example": "La fuerza horizontal (F1) es 5 N.",
+    }
+    review = validate_review(reply, fragment_count=2, content="F1 = 3 N")
+    assert review is not None
+    assert review.explanation == "La fuerza vertical (F1) se resta."
+    assert review.worked_example == "La fuerza horizontal (F1) es 5 N."
