@@ -35,7 +35,10 @@ def retrieve(
     min_similarity: float,
     where: tuple = (),
 ) -> list[Hit]:
-    """The top fragments for the question; `where` narrows them (e.g. to a topic)."""
+    """The top fragments for the question; `where` narrows them (e.g. to a topic).
+
+    Commits first: no connection is held while the provider embeds the question."""
+    session.commit()
     [query_vector] = llm.embed([question])
     # Without this, the HNSW index returns the nearest fragments of *all* courses
     # and the course/validation filters can leave too few (pgvector >= 0.8).

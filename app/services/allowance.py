@@ -24,8 +24,8 @@ def today(settings: Settings) -> date:
     return datetime.now(ZoneInfo(settings.daily_reset_timezone)).date()
 
 
-def period_start(settings: Settings, period: Period) -> date:
-    day = today(settings)
+def period_start(settings: Settings, period: Period, day: date | None = None) -> date:
+    day = day or today(settings)
     if period == "week":
         return day - timedelta(days=day.weekday())
     return day if period == "day" else COURSE_START
@@ -122,6 +122,23 @@ def reserve(
     if day is None:
         release(session, Reservation(student_id, course_id, None, period, start))
         return Blocked("daily", "day")
+    return Reservation(student_id, course_id, day, period, start)
+
+
+def taken_at(
+    settings: Settings,
+    ai: InEffect,
+    student_id: uuid.UUID,
+    course_id: uuid.UUID,
+    when: datetime,
+    counted: bool,
+) -> Reservation:
+    """What a message sent at `when` took, to give it back; `counted` by the course."""
+    day = when.astimezone(ZoneInfo(settings.daily_reset_timezone)).date()
+    if not counted:
+        return Reservation(student_id, course_id, day)
+    period = ai.limits.period
+    start = period_start(settings, period, day)
     return Reservation(student_id, course_id, day, period, start)
 
 

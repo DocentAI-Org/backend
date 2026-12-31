@@ -1,10 +1,12 @@
 """Tools around a course's AI settings (specs/019): a test message with unsaved
 settings, and the course's usage."""
 
+import logging
 import time
+import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -27,6 +29,8 @@ from app.services import ai_settings, allowance, exercises, interactions, tutor
 from app.services.ai_settings import TASKS, InEffect
 from app.services.retrieval import retrieve
 
+logger = logging.getLogger(__name__)
+
 TESTS_PER_HOUR = 20
 # What each logged interaction was for; student quizzes call no model.
 TASK_OF_KIND = {
@@ -37,7 +41,9 @@ TASK_OF_KIND = {
 }
 
 
-def _take_test(session: Session, course: Course, teacher: Profile, task: str) -> None:
+def _take_test(
+    session: Session, course: Course, teacher: Profile, task: str
+) -> uuid.UUID:
     since = datetime.now(UTC) - timedelta(hours=1)
     done = session.scalar(
         select(func.count())
@@ -50,8 +56,10 @@ def _take_test(session: Session, course: Course, teacher: Profile, task: str) ->
             "test_limit_reached",
             f"At most {TESTS_PER_HOUR} test messages an hour.",
         )
-    session.add(AITest(course_id=course.id, teacher_id=teacher.id, task=task))
+    test = AITest(course_id=course.id, teacher_id=teacher.id, task=task)
+    session.add(test)
     session.flush()
+    return test.id
 
 
 def _tutor(
@@ -76,6 +84,8 @@ def _tutor(
     system = tutor.build_system_prompt(
         settings, tutor_settings, False, teacher=ai.instruction("tutor")
     )
+    # No connection is held while the model answers.
+    session.commit()
     result = llm.chat_json(
         system,
         tutor.build_messages([], hits, message),
@@ -112,18 +122,20 @@ def _feedback(
         )
     )
     error_types = list(session.scalars(select(ErrorType).order_by(ErrorType.position)))
+    messages = exercises.build_feedback_messages(
+        hits,
+        topics,
+        error_types,
+        problem,
+        answer,
+        exercises.fragment_topic_refs(session, hits, topics),
+    )
+    session.commit()
     result = llm.chat_json(
         exercises.build_feedback_prompt(
             settings, tutor_settings, teacher=ai.instruction("feedback")
         ),
-        exercises.build_feedback_messages(
-            hits,
-            topics,
-            error_types,
-            problem,
-            answer,
-            exercises.fragment_topic_refs(session, hits, topics),
-        ),
+        messages,
         temperature=settings.llm_feedback_temperature,
         task="feedback",
         route=ai.route("feedback"),
@@ -152,7 +164,7 @@ def test_message(
         if payload.settings
         else ai_settings.in_effect(session, settings, course.id)
     )
-    _take_test(session, course, teacher, payload.task)
+    test_id = _take_test(session, course, teacher, payload.task)
     tutor_settings = session.get(TutorSettings, course.id)
     assert tutor_settings is not None
     started = time.perf_counter()
@@ -178,7 +190,13 @@ def test_message(
                 payload.problem_statement or "",
                 payload.worked_answer or "",
             )
-    except LLMError:
+    except Exception as exc:
+        if not isinstance(exc, LLMError):
+            logger.exception("The test message %s failed", test_id)
+        # A test without an answer does not count.
+        session.rollback()
+        session.execute(delete(AITest).where(AITest.id == test_id))
+        session.commit()
         raise ApiError(
             503, "tutor_unavailable", "The model could not answer the test."
         ) from None
