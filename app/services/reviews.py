@@ -193,29 +193,34 @@ def request_review(
     ai = ai_settings.in_effect(session, settings, enrolment.course_id)
     reservation = tutor.reserve_or_raise(session, settings, ai, enrolment, "review")
     session.commit()
+    # A rollback forgets the submission, and it may be gone by then.
+    problem_statement = submission.problem_statement
     started = time.perf_counter()
     try:
         review = _create(
-            session, llm, settings, ai, tutor_settings, submission, repeated, started
+            session,
+            llm,
+            settings,
+            ai,
+            enrolment,
+            tutor_settings,
+            submission,
+            repeated,
+            started,
         )
     except Exception as exc:
-        if not isinstance(exc, LLMError):
-            logger.exception("Mistake review failed in course %s", enrolment.course_id)
+        if not isinstance(exc, (LLMError, ApiError)):
+            logger.exception(
+                "Mistake review failed in course %s", reservation.course_id
+            )
         session.rollback()
         allowance.release(session, reservation)
-        interactions.record(
-            session,
-            settings,
-            course_id=enrolment.course_id,
-            student_id=enrolment.student_id,
-            kind="review",
-            question=submission.problem_statement,
-            fragment_ids=[],
-            outcome="error",
-            latency_ms=int((time.perf_counter() - started) * 1000),
-            error_code="tutor_unavailable",
+        tutor.record_failure(
+            session, settings, reservation, "review", problem_statement, started
         )
         session.commit()
+        if isinstance(exc, ApiError):
+            raise
         raise ApiError(
             503,
             "tutor_unavailable",
@@ -229,6 +234,7 @@ def _create(
     llm: LLMClient,
     settings: Settings,
     ai: InEffect,
+    enrolment: Enrolment,
     tutor_settings: TutorSettings,
     submission: ExerciseSubmission,
     repeated: schemas.RepeatedMistake,
@@ -249,6 +255,8 @@ def _create(
     result: ChatResult | None = None
     review: Review | None = None
     if hits:
+        # No connection is held while the model answers.
+        session.commit()
         result = llm.chat_json(
             build_review_prompt(settings, tutor_settings, ai.instruction("review")),
             build_review_messages(hits, error_type, repeated.topic_name, submission),
@@ -263,6 +271,7 @@ def _create(
                 hits, submission.problem_statement, submission.worked_answer
             ),
         )
+    tutor.ensure_still_allowed(session, settings, enrolment)
 
     row = MistakeReview(
         submission_id=submission.id,

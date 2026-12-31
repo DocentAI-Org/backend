@@ -379,19 +379,21 @@ def generate(
     count: int,
 ) -> schemas.GeneratedQuestions:
     started = time.perf_counter()
+    # A rollback forgets both rows, and the topic may be gone by then.
+    course_id, topic_name = course.id, topic.name
     try:
         return _generate(session, llm, settings, course, topic, count, started)
     except Exception as exc:
         if not isinstance(exc, LLMError):
-            logger.exception("Question generation failed in course %s", course.id)
+            logger.exception("Question generation failed in course %s", course_id)
         session.rollback()
         interactions.record(
             session,
             settings,
-            course_id=course.id,
+            course_id=course_id,
             student_id=None,
             kind="quiz_generation",
-            question=topic.name,
+            question=topic_name,
             fragment_ids=[],
             outcome="error",
             latency_ms=int((time.perf_counter() - started) * 1000),
@@ -421,6 +423,8 @@ def _generate(
         tutor_settings = session.get(TutorSettings, course.id)
         assert tutor_settings is not None
         ai = ai_settings.in_effect(session, settings, course.id)
+        # No connection is held while the model answers.
+        session.commit()
         result = llm.chat_json(
             build_prompt(settings, tutor_settings, ai.instruction("questions")),
             build_messages(hits, topic, count),
@@ -435,6 +439,7 @@ def _generate(
                 )
             )
         }
+        session.commit()
         drafts = validate_drafts(
             result.data,
             len(hits),

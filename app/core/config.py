@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     database_url: str = (
         "postgresql+psycopg://postgres:postgres@127.0.0.1:54322/postgres"
     )
+    # Supabase's session pooler lends 15 connections on its smallest plans: two
+    # deployments that overlap use 14 and leave one for a migration.
+    db_pool_size: int = Field(5, ge=1)
+    db_max_overflow: int = Field(2, ge=0)
+    db_pool_timeout_seconds: float = 10.0
     supabase_url: str = "http://127.0.0.1:54321"
     supabase_service_role_key: str | None = None
     supabase_jwt_secret: str | None = None

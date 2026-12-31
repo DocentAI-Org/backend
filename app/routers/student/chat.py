@@ -5,12 +5,11 @@ from fastapi import APIRouter, Depends, Query
 
 from app.core.config import get_settings
 from app.core.db import DbSession
-from app.core.errors import error_responses, not_found
+from app.core.errors import error_responses
 from app.core.pagination import Page, Pagination
 from app.core.security import StudentUser
 from app.llm.client import LLMClient, get_llm
 from app.models import Conversation as ConversationRow
-from app.models import Message
 from app.schemas.ai_settings import CountedTask
 from app.schemas.chat import (
     Allowance,
@@ -71,7 +70,7 @@ def start_conversation(
     session.add(conversation)
     session.flush()
     session.refresh(conversation)
-    return tutor.conversation_view(session, conversation)
+    return tutor.conversation_view(session, get_settings(), conversation)
 
 
 @router.get(
@@ -100,7 +99,7 @@ def read_conversation(
 ) -> Conversation:
     enrolment = courses.get_active_enrolment(session, course_id, student)
     conversation = tutor.get_conversation(session, enrolment, conversation_id)
-    return tutor.conversation_view(session, conversation)
+    return tutor.conversation_view(session, get_settings(), conversation)
 
 
 @router.post(
@@ -148,15 +147,7 @@ def retry_message(
 ) -> TutorExchange:
     enrolment = courses.get_active_enrolment(session, course_id, student)
     conversation = tutor.get_conversation(session, enrolment, conversation_id)
-    # Locked so two concurrent retries cannot both pass the "failed" check.
-    message = session.get(Message, message_id, with_for_update=True)
-    if (
-        message is None
-        or message.conversation_id != conversation.id
-        or message.author != "student"
-        or message.status != "failed"
-    ):
-        raise not_found("Failed message")
+    message = tutor.message_to_retry(session, get_settings(), conversation, message_id)
     return tutor.send_message(
         session,
         llm,

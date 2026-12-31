@@ -93,37 +93,37 @@ def _suggestions(
     if not targets or not topics:
         return None
 
-    confirmed = session.execute(
-        select(TopicAssignment.document_id, TopicAssignment.section).where(
-            TopicAssignment.document_id.in_(targets),
-            TopicAssignment.status == "confirmed",
-        )
-    ).all()
-    whole = {document for document, section in confirmed if section is None}
-    sections = {(document, section) for document, section in confirmed if section}
-    open_sections = {
-        key: vector
-        for key, vector in _section_vectors(session, targets).items()
-        if key[0] not in whole and key not in sections
-    }
+    open_sections = _without_confirmed(session, _section_vectors(session, targets))
     if not open_sections:
         return targets, []
 
+    # No connection is held while the provider embeds them.
+    session.commit()
     headings = sorted({section for _, section in open_sections if _is_heading(section)})
     heading_vectors = dict(
         zip(headings, llm.embed(headings) if headings else [], strict=True)
     )
     names = llm.embed([topic.name for topic in topics])
+    # Meanwhile the teacher may have confirmed a section or deleted a document or topic.
+    left = set(session.scalars(select(Topic.id).where(Topic.course_id == course_id)))
+    candidates = [
+        (name, topic)
+        for name, topic in zip(names, topics, strict=True)
+        if topic.id in left
+    ]
+    targets = list(session.scalars(query))
+    open_sections = _without_confirmed(
+        session, {key: v for key, v in open_sections.items() if key[0] in targets}
+    )
+    if not candidates:
+        return targets, []
     threshold = get_settings().topic_suggestion_min_similarity
     rows = []
     for (document_id, section), content in open_sections.items():
         heading = heading_vectors.get(section)
         vector = content if heading is None else _mean([content, heading])
         similarity, topic = max(
-            (
-                (_cosine(vector, name), topic)
-                for name, topic in zip(names, topics, strict=True)
-            ),
+            ((_cosine(vector, name), topic) for name, topic in candidates),
             key=lambda pair: pair[0],
         )
         if similarity >= threshold:
@@ -137,6 +137,26 @@ def _suggestions(
                 )
             )
     return targets, rows
+
+
+def _without_confirmed(
+    session: Session, vectors: dict[tuple[uuid.UUID, str], Vector]
+) -> dict[tuple[uuid.UUID, str], Vector]:
+    """The sections without a topic confirmed by the teacher, for them or for their
+    whole document."""
+    confirmed = session.execute(
+        select(TopicAssignment.document_id, TopicAssignment.section).where(
+            TopicAssignment.document_id.in_({document for document, _ in vectors}),
+            TopicAssignment.status == "confirmed",
+        )
+    ).all()
+    whole = {document for document, section in confirmed if section is None}
+    sections = {(document, section) for document, section in confirmed if section}
+    return {
+        key: vector
+        for key, vector in vectors.items()
+        if key[0] not in whole and key not in sections
+    }
 
 
 def _section_vectors(

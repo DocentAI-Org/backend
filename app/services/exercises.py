@@ -339,25 +339,18 @@ def submit(
         )
     except Exception as exc:
         # Nothing is stored and the student is not charged (US1 AS6).
-        if not isinstance(exc, LLMError):
+        if not isinstance(exc, (LLMError, ApiError)):
             logger.exception(
-                "Exercise feedback failed in course %s", enrolment.course_id
+                "Exercise feedback failed in course %s", reservation.course_id
             )
         session.rollback()
         allowance.release(session, reservation)
-        interactions.record(
-            session,
-            settings,
-            course_id=enrolment.course_id,
-            student_id=enrolment.student_id,
-            kind="exercise",
-            question=problem_statement,
-            fragment_ids=[],
-            outcome="error",
-            latency_ms=int((time.perf_counter() - started) * 1000),
-            error_code="tutor_unavailable",
+        tutor.record_failure(
+            session, settings, reservation, "exercise", problem_statement, started
         )
         session.commit()
+        if isinstance(exc, ApiError):
+            raise
         raise ApiError(
             503,
             "tutor_unavailable",
@@ -406,16 +399,19 @@ def _assess(
         error_types = list(
             session.scalars(select(ErrorType).order_by(ErrorType.position))
         )
+        messages = build_feedback_messages(
+            hits,
+            topics,
+            error_types,
+            problem_statement,
+            worked_answer,
+            fragment_topic_refs(session, hits, topics),
+        )
+        # No connection is held while the model answers.
+        session.commit()
         result = llm.chat_json(
             system,
-            build_feedback_messages(
-                hits,
-                topics,
-                error_types,
-                problem_statement,
-                worked_answer,
-                fragment_topic_refs(session, hits, topics),
-            ),
+            messages,
             temperature=settings.llm_feedback_temperature,
             task="feedback",
             route=ai.route("feedback"),
@@ -427,6 +423,7 @@ def _assess(
             {t.code for t in error_types},
             tutor.content_text(hits, problem_statement, worked_answer),
         )
+    tutor.ensure_still_allowed(session, settings, enrolment)
 
     topic = (
         topics[feedback.topic_index]

@@ -142,6 +142,8 @@ def process_document(
         document = session.get(Document, document_id)
         if document is None:
             return
+        # No connection is held while the file is parsed and embedded.
+        session.commit()
         try:
             parsed = parse_document(file_type, content)
             chunks = chunk_sections(parsed.sections)

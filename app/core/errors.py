@@ -1,5 +1,7 @@
 """Single error schema with stable machine-readable codes (contracts/api.md)."""
 
+import logging
+import traceback
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -7,6 +9,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+logger = logging.getLogger(__name__)
 
 
 class ErrorBody(BaseModel):
@@ -68,7 +73,52 @@ def _response(
     )
 
 
+def _trace(exc: BaseException) -> str:
+    """The traceback without the messages, which may quote personal data."""
+    parts: list[str] = []
+    current: BaseException | None = exc
+    while current is not None:
+        frames = "".join(traceback.format_tb(current.__traceback__))
+        kind = type(current)
+        parts.insert(0, f"{kind.__module__}.{kind.__name__}\n{frames}")
+        hidden = current.__suppress_context__
+        current = current.__cause__ or (None if hidden else current.__context__)
+    return "\n".join(parts)
+
+
+class _UnhandledErrors:
+    """The error schema for an unexpected exception. A middleware and not a handler of
+    `Exception`: that one answers outside CORS and raises again, so the server would
+    log the message."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        started = False
+
+        async def watch(message: Message) -> None:
+            nonlocal started
+            started = True
+            await send(message)
+
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        try:
+            await self._app(scope, receive, watch)
+        except Exception as exc:
+            logger.error("Unhandled exception\n%s", _trace(exc))
+            # Otherwise it failed after answering, in a background task.
+            if not started:
+                response = _response(500, "internal_error", "Unexpected error.")
+                await response(scope, receive, send)
+
+
 def register_error_handlers(app: FastAPI) -> None:
+    """Before any middleware that must see the answer to an unexpected exception."""
+    app.add_middleware(_UnhandledErrors)
+
     @app.exception_handler(ApiError)
     async def handle_api_error(_: Request, exc: ApiError) -> JSONResponse:
         return _response(exc.status_code, exc.code, exc.message, exc.details)
