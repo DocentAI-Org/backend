@@ -187,6 +187,39 @@ def test_a_topic_is_saved_when_the_embeddings_fail(client, teacher, llm) -> None
     assert _suggested(client, teacher, course["id"]) == {}
 
 
+def test_what_the_teacher_did_while_embedding_is_kept(
+    client, teacher, llm, monkeypatch
+) -> None:
+    course = create_course(client, teacher)
+    topic = create_topic(client, teacher, course["id"], "Fracciones").json()
+    gone = create_topic(client, teacher, course["id"], "Decimales").json()
+    document = _document(client, teacher, course["id"])
+    path = f"/v1/teacher/courses/{course['id']}"
+    embed = llm.embed
+
+    def meanwhile(texts: list[str]) -> list[list[float]]:
+        monkeypatch.setattr(llm, "embed", embed)
+        confirmed = client.post(
+            f"{path}/topic-assignments",
+            headers=teacher.headers,
+            json={
+                "topic_id": topic["id"],
+                "document_id": document["id"],
+                "section": "Mezcla",
+            },
+        )
+        assert confirmed.status_code == 201, confirmed.text
+        deleted = client.delete(f"{path}/topics/{gone['id']}", headers=teacher.headers)
+        assert deleted.status_code == 204, deleted.text
+        return embed(texts)
+
+    monkeypatch.setattr(llm, "embed", meanwhile)
+    create_topic(client, teacher, course["id"], "Mezcla")
+
+    # "Mezcla" keeps its confirmed topic only, and "Decimales" lost its own.
+    assert _suggested(client, teacher, course["id"]) == {"Fracciones": "Fracciones"}
+
+
 def test_a_section_confirmed_meanwhile_gets_no_suggestion(
     client, teacher, llm, monkeypatch
 ) -> None:

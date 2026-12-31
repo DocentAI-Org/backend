@@ -4,7 +4,7 @@ unsaved settings, and the course's usage."""
 import pytest
 from sqlalchemy import func, select
 
-from app.models import Conversation, InteractionLog, Message
+from app.models import AITest, Conversation, InteractionLog, Message
 from tests.api.helpers import (
     COVERED_QUESTION,
     UNCOVERED_QUESTION,
@@ -302,3 +302,32 @@ def test_usage_and_tests_are_the_teachers_only(
         ).status_code
         == 403
     )
+
+
+@pytest.mark.parametrize("task", ["tutor", "feedback"])
+def test_an_unusable_reply_to_a_test_message_has_a_code(
+    client, db, teacher, student, llm, task
+) -> None:
+    room = classroom(client, teacher, student)
+
+    def unusable(*_):
+        raise ValueError("substring not found")
+
+    llm.reply = unusable
+    payload = {"message": COVERED_QUESTION} if task == "tutor" else EXERCISE
+
+    tried = client.post(
+        trial_path(room.course_id),
+        headers=teacher.headers,
+        json={"task": task, **payload},
+    )
+
+    assert tried.status_code == 503, tried.text
+    assert tried.json()["error"]["code"] == "tutor_unavailable"
+    # A test without an answer does not use up the hour's tests, nor is it logged.
+    tests = select(func.count(AITest.id)).where(AITest.course_id == room.course_id)
+    assert db.scalar(tests) == 0
+    logs = select(func.count(InteractionLog.id)).where(
+        InteractionLog.course_id == room.course_id
+    )
+    assert db.scalar(logs) == 0

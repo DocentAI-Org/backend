@@ -136,6 +136,8 @@ def _suggestions(
     if not open_sections:
         return targets, []
 
+    # No connection is held while the provider embeds them.
+    session.commit()
     headings = sorted({section for _, section in open_sections if _is_heading(section)})
     heading_vectors = dict(
         zip(headings, llm.embed(headings) if headings else [], strict=True)
