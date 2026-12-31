@@ -413,7 +413,7 @@ class QuizItem(Base):
 
 
 class TestQuestion(Base):
-    """A pre/post-test question (specs/008), frozen once the pre-test is opened."""
+    """A pre/post-test question (specs/008), frozen once either phase is opened."""
 
     __tablename__ = "test_questions"
 

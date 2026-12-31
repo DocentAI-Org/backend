@@ -55,7 +55,7 @@ class PhaseUpdate(BaseModel):
 
 class CourseTest(BaseModel):
     locked: bool = Field(
-        description="True once the pre-test has been opened: questions are frozen."
+        description="True once either phase has been opened: questions are frozen."
     )
     questions: list[TestQuestion]
     phases: list[TestPhaseView]

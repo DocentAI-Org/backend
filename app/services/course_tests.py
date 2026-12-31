@@ -1,6 +1,6 @@
 """Pre-test and post-test (P3, specs/008): one test per course, taken once per phase.
 
-The questions are frozen once the pre-test has been opened, so both phases measure the
+The questions are frozen once either phase has been opened, so both phases measure the
 same thing. Students never see right or wrong: it would teach the post-test.
 """
 
@@ -54,8 +54,10 @@ def _phase(session: Session, course_id: uuid.UUID, phase: Phase) -> TestPhase:
 
 
 def _locked(session: Session, course_id: uuid.UUID) -> bool:
-    pre = session.get(TestPhase, (course_id, "pre"))
-    return pre is not None and pre.opened_at is not None
+    opened = select(TestPhase.phase).where(
+        TestPhase.course_id == course_id, TestPhase.opened_at.is_not(None)
+    )
+    return session.scalar(select(opened.exists())) or False
 
 
 def _submitted(session: Session, course_id: uuid.UUID) -> dict[str, int]:
@@ -112,7 +114,7 @@ def _ensure_unlocked(session: Session, course: Course) -> None:
         raise ApiError(
             409,
             "test_locked",
-            "The pre-test has been opened: the questions can no longer change.",
+            "The test has been opened: the questions can no longer change.",
         )
 
 
@@ -284,6 +286,8 @@ def results(session: Session, course: Course) -> schemas.TestResults:
     averages = []
     for phase in PHASES:
         scores = [s[phase] for s in by_student.values() if phase in s]
+        # An attempt whose questions were all deleted has nothing to average.
+        rates = [s.right / s.total for s in scores if s.total]
         topics: dict[tuple[uuid.UUID | None, str], list[float]] = {}
         for score in scores:
             for t in score.by_topic:
@@ -294,9 +298,7 @@ def results(session: Session, course: Course) -> schemas.TestResults:
             schemas.PhaseAverage(
                 phase=phase,
                 submitted=len(scores),
-                score=sum(s.right / s.total for s in scores) / len(scores)
-                if scores
-                else None,
+                score=sum(rates) / len(rates) if rates else None,
                 by_topic=[
                     schemas.TopicAverage(
                         topic_id=tid, topic_name=name, score=sum(v) / len(v)
