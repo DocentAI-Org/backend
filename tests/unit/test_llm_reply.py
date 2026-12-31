@@ -1,5 +1,7 @@
 """Model replies with LaTeX are parsed without losing them (spec 010)."""
 
+import pytest
+
 from app.llm.client import parse_json_reply
 
 
@@ -55,3 +57,41 @@ def test_form_feed_and_backspace_are_restored_everywhere() -> None:
     raw = r'{"text": "Es \frac{7}{2} y \beta.\nFin"}'
 
     assert parse_json_reply(raw)["text"] == "Es " + r"\frac{7}{2} y \beta." + "\nFin"
+
+
+def test_line_breaks_inside_display_math_are_kept() -> None:
+    raw = r'{"text": "\\[\n2x = 6\nx = 3\n\\]"}'
+    aligned = r'{"text": "\\[a = 1 \\\\\nu = 3 \\\\\n\ty = 2\\]"}'
+
+    assert parse_json_reply(raw)["text"] == "\\[\n2x = 6\nx = 3\n\\]"
+    assert parse_json_reply(aligned)["text"] == "\\[a = 1 \\\\\nu = 3 \\\\\n\ty = 2\\]"
+
+
+@pytest.mark.parametrize(
+    "formula",
+    [
+        r"\nu = 3",
+        r"\nabla f \neq 0",
+        r"a \ne b",
+        r"a \not= b",
+        r"\theta + \tau_1",
+        r"\text{área} \to \tfrac12",
+        r"\left(x\right) \rho",
+        r"a = 1 \\ \nabla f",
+    ],
+)
+def test_known_commands_are_restored_in_display_math(formula: str) -> None:
+    # Only the line break is escaped as JSON asks; the commands are not.
+    raw = formula.replace("\\\\", "\\\\\\\\")
+
+    assert parse_json_reply(f'{{"text": "\\\\[{raw}\\\\]"}}') == {
+        "text": f"\\[{formula}\\]"
+    }
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ['{"kind": "answer", "text": "Se resta', "Claro: {", '} {"text": "x'],
+)
+def test_truncated_replies_are_empty(raw: str) -> None:
+    assert parse_json_reply(raw) == {}
