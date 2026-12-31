@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
-from app.models import ExerciseSubmission, LearningRecordEntry
+from app.models import ExerciseSubmission, LearningRecordEntry, Topic
 from app.schemas.exercises import OvercomePattern
 from app.services import pedagogy
 
@@ -32,16 +32,19 @@ def patterns_in_window(
     course_id: uuid.UUID, student_id: uuid.UUID, window_days: int
 ) -> Select:
     """The student's mistakes in the last `window_days`, one row per pattern (error
-    type and topic): error_type, topic_id, topic_name, count and latest entry."""
+    type and topic): error_type, topic_id, topic_name, count and latest entry. The name
+    is the topic's current one, or the one stored once the topic was deleted."""
     since = datetime.now(UTC) - timedelta(days=window_days)
+    topic_name = func.coalesce(Topic.name, LearningRecordEntry.topic_name)
     return (
         select(
             LearningRecordEntry.error_type,
             LearningRecordEntry.topic_id,
-            LearningRecordEntry.topic_name,
+            topic_name,
             PATTERN_COUNT,
             PATTERN_LATEST,
         )
+        .outerjoin(Topic, Topic.id == LearningRecordEntry.topic_id)
         .where(
             LearningRecordEntry.course_id == course_id,
             LearningRecordEntry.student_id == student_id,
@@ -50,7 +53,7 @@ def patterns_in_window(
         .group_by(
             LearningRecordEntry.error_type,
             LearningRecordEntry.topic_id,
-            LearningRecordEntry.topic_name,
+            topic_name,
         )
     )
 

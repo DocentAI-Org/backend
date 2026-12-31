@@ -230,3 +230,39 @@ def test_the_teacher_sees_the_same_steps(
         headers=other_teacher.headers,
     )
     assert response.status_code == 404
+
+
+def test_renaming_a_topic_keeps_its_repeated_mistake_together(
+    client, db, teacher, student, room
+) -> None:
+    course_id, topics = room
+    for days in (5, 4):
+        graded(db, course_id, student, days, "incorrect", topics[0])
+    renamed = client.patch(
+        f"/v1/teacher/courses/{course_id}/topics/{topics[0]['id']}",
+        headers=teacher.headers,
+        json={"name": "Quitar paréntesis"},
+    ).json()
+    graded(db, course_id, student, 1, "incorrect", renamed)
+
+    review = of_kind(steps(client, student, course_id), "review_mistake")
+
+    assert (review["topic_name"], review["count"]) == ("Quitar paréntesis", 3)
+
+
+def test_mistakes_of_deleted_topics_stay_apart_by_name(
+    client, db, teacher, student, room
+) -> None:
+    course_id, topics = room
+    for days in (5, 4, 3):
+        graded(db, course_id, student, days, "incorrect", topics[0])
+    graded(db, course_id, student, 1, "incorrect", topics[1])
+    for topic in topics[:2]:
+        client.delete(
+            f"/v1/teacher/courses/{course_id}/topics/{topic['id']}",
+            headers=teacher.headers,
+        )
+
+    review = of_kind(steps(client, student, course_id), "review_mistake")
+
+    assert (review["topic_name"], review["count"]) == ("Paréntesis", 3)
