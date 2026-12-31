@@ -69,12 +69,13 @@ def _text(value: object) -> str | None:
 
 
 def validate_review(
-    data: dict, fragment_count: int, statement: str = ""
+    data: dict, fragment_count: int, statement: str = "", content: str = ""
 ) -> Review | None:
     """Accepts the review only if grounded and with something to practise (FR-004).
 
     A worked example or practice item that copies the student's own equation is dropped:
-    the review must not solve the student's exercise (US2 AS4).
+    the review must not solve the student's exercise (US2 AS4). `content` is the
+    material and the exercise the model was given.
     """
     own = expressions(statement)
     explanation = _text(data.get("explanation"))
@@ -96,10 +97,12 @@ def validate_review(
     if example and copies(example, own):
         example = None
     return Review(
-        explanation=exercises.without_fragment_refs(explanation),
+        explanation=exercises.without_fragment_refs(explanation, content),
         cited_indexes=indexes,
         practice=statements,
-        worked_example=exercises.without_fragment_refs(example) if example else None,
+        worked_example=exercises.without_fragment_refs(example, content)
+        if example
+        else None,
     )
 
 
@@ -252,7 +255,14 @@ def _create(
             task="review",
             route=ai.route("review"),
         )
-        review = validate_review(result.data, len(hits), submission.problem_statement)
+        review = validate_review(
+            result.data,
+            len(hits),
+            submission.problem_statement,
+            tutor.content_text(
+                hits, submission.problem_statement, submission.worked_answer
+            ),
+        )
 
     row = MistakeReview(
         submission_id=submission.id,

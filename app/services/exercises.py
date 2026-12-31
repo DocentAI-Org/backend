@@ -5,6 +5,7 @@ topics, and mistakes go to the student's learning record."""
 import logging
 import re
 import time
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -48,13 +49,27 @@ logger = logging.getLogger(__name__)
 GRADED_VERDICTS = {"correct", "partially_correct", "incorrect"}
 _TOPIC_REF = re.compile(r"T([0-9]{1,3})", re.IGNORECASE)
 # Small models write "F1" in the text despite the prompt; students only see citations.
-_REFS = r"F[0-9]{1,3}(?:\s*(?:,|y)\s*F[0-9]{1,3})*"
+# Only explicit references: a bare "F1" may be a force, a generation, a cell or a key.
+_REFS = r"F[0-9]{1,3}(?:\s*(?:,|y|e)\s*F[0-9]{1,3})*\b(?!:\w|\s*[=+*/])"
+_FRAGMENTS = r"(?:(?:el|los)\s+)?(?:fragmentos?\s+)?"
 _REF_CLEANUP = [
-    (re.compile(rf"\s*[;,]?\s*\b(?:ver|véase)\s+{_REFS}", re.IGNORECASE), ""),
-    (re.compile(rf"\s*\(\s*{_REFS}\s*\)"), ""),
-    (re.compile(rf"\b(?:el\s+)?(?:fragmento\s+)?{_REFS}\b"), "el material"),
+    (
+        re.compile(
+            r"(?:^|\s+|(?<=[^\w\s\\]))"
+            rf"\(\s*(?:(?i:ver|véase|según)\s+)?{_FRAGMENTS}{_REFS}\s*\)"
+        ),
+        "",
+    ),
+    (re.compile(rf"\s*[;,]?\s*\b(?i:ver|véase)\s+{_FRAGMENTS}{_REFS}"), ""),
+    (re.compile(rf"\b((?:[Ee]|[Dd]e|[Aa])l)\s+fragmento\s+{_REFS}"), r"\1 material"),
+    (re.compile(rf"\b([Ff]ragmentos?)\s+{_REFS}"), r"\1 del material"),
+    (
+        re.compile(rf"\b((?i:según|como (?:dice|indica|explica|muestra)))\s+{_REFS}"),
+        r"\1 el material",
+    ),
 ]
-_CONTRACTIONS = re.compile(r"\b([Dd]e|[Aa]) el (?=material\b)")
+# "F1" as material and formulas write it: F1, F_1, F_{1}, F₁ (once normalised).
+_NAME = re.compile(r"(?<![^\W_])F_?\{?([0-9]{1,3})(?![0-9])")
 LOCATION_CHARS = 300
 
 
@@ -71,9 +86,14 @@ class Feedback:
 
 
 def validate_feedback(
-    data: dict, fragment_count: int, topic_count: int, codes: set[str]
+    data: dict,
+    fragment_count: int,
+    topic_count: int,
+    codes: set[str],
+    content: str = "",
 ) -> Feedback | None:
     """Accepts the model's feedback only if it is graded and grounded (FR-002).
+    `content` is the material and the exercise it was given.
 
     Returns None for anything unusable; unknown error types and topics are dropped.
     """
@@ -87,7 +107,7 @@ def validate_feedback(
     indexes = tutor.cited_fragment_indexes(cited, fragment_count)
     if not indexes:
         return None
-    feedback = Feedback(verdict, without_fragment_refs(explanation), indexes)
+    feedback = Feedback(verdict, without_fragment_refs(explanation, content), indexes)
     # Every graded exercise keeps its topic, so progress can count it (spec 007 FR-005).
     topic = data.get("topic")
     match = _TOPIC_REF.fullmatch(topic) if isinstance(topic, str) else None
@@ -106,11 +126,24 @@ def validate_feedback(
     return feedback
 
 
-def without_fragment_refs(text: str) -> str:
+def _names(text: str) -> set[str]:
+    return set(_NAME.findall(unicodedata.normalize("NFKC", text)))
+
+
+def without_fragment_refs(text: str, content: str = "") -> str:
+    """The text without references to fragments. An "F1" that the content given to the
+    model names, or that the text also uses on its own, is not one."""
+    rest = text
+    for pattern, _ in _REF_CLEANUP:
+        rest = pattern.sub("", rest)
+    own = _names(content) | _names(rest)
     for pattern, replacement in _REF_CLEANUP:
-        text = pattern.sub(replacement, text)
-    # "de F1" became "de el material": contract it as Spanish does.
-    text = _CONTRACTIONS.sub(lambda m: f"{m.group(1)}l ", text)
+        text = pattern.sub(
+            lambda m, new=replacement: (
+                m.group(0) if _names(m.group(0)) & own else m.expand(new)
+            ),
+            text,
+        )
     return text.strip()
 
 
@@ -388,7 +421,11 @@ def _assess(
             route=ai.route("feedback"),
         )
         feedback = validate_feedback(
-            result.data, len(hits), len(topics), {t.code for t in error_types}
+            result.data,
+            len(hits),
+            len(topics),
+            {t.code for t in error_types},
+            tutor.content_text(hits, problem_statement, worked_answer),
         )
 
     topic = (

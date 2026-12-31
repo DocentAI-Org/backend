@@ -59,9 +59,9 @@ def statement_key(statement: str) -> str:
     return re.sub(r"\s+", " ", statement).strip().rstrip(".?¿!¡").casefold()
 
 
-def _text(value: object, limit: int) -> str | None:
+def _text(value: object, limit: int, content: str) -> str | None:
     if isinstance(value, str) and value.strip():
-        return exercises.without_fragment_refs(value.strip())[:limit] or None
+        return exercises.without_fragment_refs(value.strip(), content)[:limit] or None
     return None
 
 
@@ -117,9 +117,14 @@ def _difficulty(value: object) -> int:
 
 
 def validate_drafts(
-    data: dict, fragment_count: int, limit: int, existing: set[str] | None = None
+    data: dict,
+    fragment_count: int,
+    limit: int,
+    existing: set[str] | None = None,
+    content: str = "",
 ) -> list[Draft]:
-    """The usable drafts, grounded and well formed (FR-003); the rest are dropped."""
+    """The usable drafts, grounded and well formed (FR-003); the rest are dropped.
+    `content` is the material and the topic the model was given."""
     drafts = data.get("questions") if isinstance(data, dict) else None
     if not isinstance(drafts, list):
         return []
@@ -130,9 +135,10 @@ def validate_drafts(
             break
         if not isinstance(item, dict):
             continue
-        statement = _text(item.get("statement"), STATEMENT_CHARS)
-        explanation = _text(item.get("explanation"), STATEMENT_CHARS)
+        statement = _text(item.get("statement"), STATEMENT_CHARS, content)
         options = _options(item.get("options"))
+        question = "\n".join([content, statement or "", *(options or [])])
+        explanation = _text(item.get("explanation"), STATEMENT_CHARS, question)
         correct = _correct_index(item.get("correct"))
         cited = item.get("cited")
         if (
@@ -429,7 +435,13 @@ def _generate(
                 )
             )
         }
-        drafts = validate_drafts(result.data, len(hits), count, existing)
+        drafts = validate_drafts(
+            result.data,
+            len(hits),
+            count,
+            existing,
+            tutor.content_text(hits, topic.name),
+        )
         if drafts and settings.quiz_key_check:
             checks, check_result = check_keys(
                 llm, settings.tutor_language, ai.route("questions"), hits, drafts

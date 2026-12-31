@@ -206,6 +206,11 @@ def material_block(hits: list[Hit], topic_refs: list[str | None] | None = None) 
     return f"<material>\n{material}\n</material>"
 
 
+def content_text(hits: list[Hit], *texts: str) -> str:
+    """The material and texts given to the model, without its prompt's own marks."""
+    return "\n".join([*(hit.fragment.text for hit in hits), *texts])
+
+
 # --- Conversation flow ------------------------------------------------------------
 
 
