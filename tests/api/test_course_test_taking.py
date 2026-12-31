@@ -1,7 +1,9 @@
 """US3–US4 (spec 008) — students take each phase once; the teacher reads the results."""
 
 import pytest
+from sqlalchemy import delete
 
+from app.models import TestQuestion
 from tests.api.helpers import classroom, give_consent
 from tests.api.test_course_test_setup import add_question, base, set_phase
 from tests.api.test_us6_topics import create_topic
@@ -202,3 +204,19 @@ def test_students_of_other_courses_get_404(client, other_student, ready) -> None
     response = client.get(student_base(room.course_id), headers=other_student.headers)
 
     assert response.status_code == 404
+
+
+def test_results_survive_an_attempt_without_questions(
+    client, db, teacher, student, ready
+) -> None:
+    """Questions deleted after an attempt, possible before the post-test locked them."""
+    room, questions = ready
+    submit(client, student, room.course_id, "pre", answers(questions, [True] * 3))
+    db.execute(delete(TestQuestion).where(TestQuestion.course_id == room.course_id))
+    db.commit()
+
+    response = client.get(f"{base(room.course_id)}/results", headers=teacher.headers)
+
+    assert response.status_code == 200, response.text
+    pre = next(a for a in response.json()["averages"] if a["phase"] == "pre")
+    assert (pre["submitted"], pre["score"], pre["by_topic"]) == (1, None, [])

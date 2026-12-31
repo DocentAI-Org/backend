@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.config import Route, Settings, Task
@@ -361,10 +362,11 @@ def update_course(
     teacher: Profile,
 ) -> schemas.CourseAISettings:
     _check_models(course_sources(session, settings, catalog, course.id), payload.models)
+    session.execute(
+        insert(AISettings).values(course_id=course.id).on_conflict_do_nothing()
+    )
     own = _course_row(session, course.id)
-    if own is None:
-        own = AISettings(course_id=course.id)
-        session.add(own)
+    assert own is not None  # inserted above, or already there
     _store(own, payload, teacher)
     session.flush()
     return for_course(session, settings, course)

@@ -5557,6 +5557,16 @@
               }
             }
           },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Unprocessable Entity",
             "content": {
@@ -6148,6 +6158,38 @@
                 }
               ],
               "title": "To"
+            }
+          },
+          {
+            "name": "has_no_source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Has No Source"
+            }
+          },
+          {
+            "name": "has_correction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Has Correction"
             }
           },
           {
@@ -8052,7 +8094,7 @@
           "teacher: pre/post-test"
         ],
         "summary": "Add Question",
-        "description": "409 `test_locked` once the pre-test has been opened.",
+        "description": "409 `test_locked` once either phase has been opened.",
         "operationId": "add_question_v1_teacher_courses__course_id__test_questions_post",
         "security": [
           {
@@ -14149,7 +14191,7 @@
           "locked": {
             "type": "boolean",
             "title": "Locked",
-            "description": "True once the pre-test has been opened: questions are frozen."
+            "description": "True once either phase has been opened: questions are frozen."
           },
           "questions": {
             "items": {

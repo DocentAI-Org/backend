@@ -1,5 +1,7 @@
 """US4 — student asks the tutor and gets a grounded, cited answer (S1, S2, S3)."""
 
+import pytest
+
 from app.models import Message
 from tests.api.helpers import (
     COVERED_QUESTION,
@@ -8,6 +10,7 @@ from tests.api.helpers import (
     classroom,
     open_conversation,
 )
+from tests.api.test_ai_settings import SERVER_RETRIEVAL, set_course
 
 
 def test_messages_require_the_ai_disclosure(client, teacher, student) -> None:
@@ -355,6 +358,37 @@ def test_nul_characters_in_messages_are_removed(client, teacher, student) -> Non
 
     assert response.status_code == 201
     assert response.json()["student_message"]["text"] == "Hola"
+
+
+@pytest.mark.parametrize("history_messages", [0, 6])
+@pytest.mark.parametrize(
+    ("kinds", "expected"),
+    [
+        (["hint"] * 5, [1, 2, 3, 4, 5]),
+        (["hint", "answer", "hint", "hint"], [1, None, 1, 2]),
+    ],
+)
+def test_hints_are_numbered_beyond_the_history_sent_to_the_model(
+    client, teacher, student, llm, history_messages, kinds, expected
+) -> None:
+    room = classroom(client, teacher, student)
+    set_course(
+        client,
+        teacher,
+        room.course_id,
+        retrieval={**SERVER_RETRIEVAL, "history_messages": history_messages},
+    )
+    conversation = open_conversation(client, student, room.course_id)
+    numbers = []
+    for kind in kinds:
+        llm.reply = {"kind": kind, "text": "Piensa en la resta.", "cited": ["F1"]}
+        exchange = ask(
+            client, student, room.course_id, conversation["id"], COVERED_QUESTION
+        )
+        assert exchange.status_code == 201, exchange.text
+        numbers.append(exchange.json()["tutor_message"]["hint_number"])
+
+    assert numbers == expected
 
 
 def test_a_question_cannot_forge_material_and_is_shown_as_written(

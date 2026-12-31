@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -311,15 +311,22 @@ def message_to_retry(
     return message
 
 
-def _next_hint_number(history: list[Message]) -> int:
-    count = 0
-    for message in reversed(history):
-        if message.author == "student":
-            continue
-        if message.kind != "hint":
-            break
-        count += 1
-    return count + 1
+def _next_hint_number(session: Session, conversation: Conversation) -> int:
+    """One more than the hints in a row that end the whole conversation: the history
+    sent to the model is cut."""
+    replies = select(Message).where(
+        Message.conversation_id == conversation.id, Message.author == "tutor"
+    )
+    last_other = (
+        replies.with_only_columns(func.max(Message.created_at))
+        .where(Message.kind != "hint")
+        .correlate(None)
+        .scalar_subquery()
+    )
+    hints = replies.with_only_columns(func.count()).where(
+        or_(last_other.is_(None), Message.created_at > last_other)
+    )
+    return (session.scalar(hints) or 0) + 1
 
 
 def _retrieve_for(
@@ -614,7 +621,9 @@ def _reply(
         author="tutor",
         kind=reply.kind,
         text=reply.text or no_source_text(settings),
-        hint_number=_next_hint_number(history) if reply.kind == "hint" else None,
+        hint_number=_next_hint_number(session, conversation)
+        if reply.kind == "hint"
+        else None,
         adaptation=focus.model_dump()
         if focus and reply.kind in ("answer", "hint")
         else None,

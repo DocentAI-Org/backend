@@ -39,7 +39,7 @@ def read_test(
     status_code=201,
     response_model=TestQuestion,
     responses=error_responses(404, 409, 422),
-    description="409 `test_locked` once the pre-test has been opened.",
+    description="409 `test_locked` once either phase has been opened.",
 )
 def add_question(
     course_id: uuid.UUID,

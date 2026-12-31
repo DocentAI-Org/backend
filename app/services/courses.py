@@ -265,17 +265,17 @@ def join_course(session: Session, student: Profile, class_code: str) -> Enrolmen
         raise ApiError(400, "class_code_invalid", "This class code is not valid.")
     if not course.class_code_active:
         raise ApiError(400, "class_code_disabled", "This class code is disabled.")
-    enrolment = session.scalar(
+    session.execute(
+        insert(Enrolment)
+        .values(course_id=course.id, student_id=student.id)
+        .on_conflict_do_nothing()
+    )
+    enrolment = session.scalars(
         select(Enrolment).where(
             Enrolment.course_id == course.id, Enrolment.student_id == student.id
         )
-    )
-    if enrolment is None:
-        enrolment = Enrolment(course_id=course.id, student_id=student.id)
-        session.add(enrolment)
-        session.flush()
-        session.refresh(enrolment)
-    elif enrolment.status != "active":
+    ).one()
+    if enrolment.status != "active":
         raise ApiError(
             403, "enrolment_revoked", "Your enrolment in this course was revoked."
         )

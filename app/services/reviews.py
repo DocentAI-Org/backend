@@ -193,6 +193,12 @@ def request_review(
     ai = ai_settings.in_effect(session, settings, enrolment.course_id)
     reservation = tutor.reserve_or_raise(session, settings, ai, enrolment, "review")
     session.commit()
+    # Another request may have got the review meanwhile. Two that are still waiting for
+    # the model both ask it: no lock is held then, and the first to finish is kept.
+    existing = get_review(session, submission.id)
+    if existing is not None:
+        allowance.release(session, reservation)
+        return review_view(existing), False
     # A rollback forgets the submission, and it may be gone by then.
     problem_statement = submission.problem_statement
     started = time.perf_counter()
@@ -221,6 +227,9 @@ def request_review(
         session.commit()
         if isinstance(exc, ApiError):
             raise
+        existing = get_review(session, submission.id)
+        if existing is not None:
+            return review_view(existing), False
         raise ApiError(
             503,
             "tutor_unavailable",

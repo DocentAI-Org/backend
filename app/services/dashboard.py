@@ -17,6 +17,8 @@ from app.models import (
     LearningRecordEntry,
     Message,
     Quiz,
+    QuizItem,
+    TestAttempt,
     Topic,
 )
 from app.schemas.dashboard import (
@@ -80,7 +82,23 @@ def count_since(session: Session, query, since: datetime | None) -> int:
 def last_activity(
     session: Session, course: Course, ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, datetime]:
-    union = student_messages(course, ids).union_all(submissions(course, ids)).subquery()
+    answers = (
+        select(Quiz.student_id, QuizItem.answered_at)
+        .join(QuizItem, QuizItem.quiz_id == Quiz.id)
+        .where(
+            Quiz.course_id == course.id,
+            Quiz.student_id.in_(ids),
+            QuizItem.answered_at.is_not(None),
+        )
+    )
+    tests = select(TestAttempt.student_id, TestAttempt.submitted_at).where(
+        TestAttempt.course_id == course.id, TestAttempt.student_id.in_(ids)
+    )
+    union = (
+        student_messages(course, ids)
+        .union_all(submissions(course, ids), answers, tests)
+        .subquery()
+    )
     rows = session.execute(
         select(union.c.student_id, func.max(union.c.created_at)).group_by(
             union.c.student_id

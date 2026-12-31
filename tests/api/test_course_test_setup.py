@@ -163,3 +163,17 @@ def test_other_teachers_and_students_are_kept_out(
         == 404
     )
     assert client.get(base(course["id"]), headers=student.headers).status_code == 403
+
+
+def test_opening_only_the_post_test_freezes_the_questions(client, teacher) -> None:
+    course, (parens, _) = course_with_topics(client, teacher)
+    question = add_question(client, teacher, course["id"], parens["id"]).json()
+    set_phase(client, teacher, course["id"], "post", "open")
+
+    deleted = client.delete(
+        f"{base(course['id'])}/questions/{question['id']}", headers=teacher.headers
+    )
+
+    assert deleted.status_code == 409
+    assert deleted.json()["error"]["code"] == "test_locked"
+    assert client.get(base(course["id"]), headers=teacher.headers).json()["locked"]
