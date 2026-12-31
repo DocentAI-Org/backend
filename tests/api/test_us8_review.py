@@ -8,7 +8,7 @@ from tests.api.helpers import (
     give_consent,
     open_conversation,
 )
-from tests.api.test_us7_exercises import submit
+from tests.api.test_us7_exercises import MISTAKE, UNCOVERED, submit
 
 
 def _conversation_with_answer(client, teacher, student):
@@ -191,3 +191,30 @@ def test_admin_exports_the_evaluation_set(client, admin, teacher, student) -> No
     assert item["correction"] == "Hay que dividir entre 2."
     assert item["citations"][0]["document_name"] == "ecuaciones.md"
     assert "Lucas" not in str(item)
+
+
+def test_submissions_filter_by_no_source_and_correction(
+    client, llm, teacher, student
+) -> None:
+    room = classroom(client, teacher, student)
+    llm.reply = MISTAKE
+    covered = submit(client, student, room.course_id).json()
+    uncovered = submit(client, student, room.course_id, UNCOVERED).json()
+    base = f"/v1/teacher/courses/{room.course_id}/submissions"
+    client.put(
+        f"{base}/{covered['id']}/flag",
+        headers=teacher.headers,
+        json={"category": "poor", "correction": "Revisa el signo."},
+    )
+
+    def found(query: str) -> tuple[list[str], int]:
+        page = client.get(f"{base}?{query}", headers=teacher.headers).json()
+        return [s["id"] for s in page["items"]], page["total"]
+
+    assert covered["explanation_kind"] == "answer"
+    assert found("has_no_source=true") == ([uncovered["id"]], 1)
+    assert found("has_no_source=false") == ([covered["id"]], 1)
+    assert found("has_correction=true") == ([covered["id"]], 1)
+    assert found("has_correction=false") == ([uncovered["id"]], 1)
+    assert found("has_correction=true&has_no_source=true") == ([], 0)
+    assert found("limit=1")[1] == 2

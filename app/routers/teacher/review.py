@@ -91,6 +91,8 @@ def list_submissions(
     student_id: Annotated[uuid.UUID | None, Query()] = None,
     created_from: From = None,
     created_to: To = None,
+    has_no_source: Annotated[bool | None, Query()] = None,
+    has_correction: Annotated[bool | None, Query()] = None,
     q: Search = None,
     sort: exercises.SubmissionSort = "recent",
 ) -> Page[TeacherSubmission]:
@@ -103,6 +105,8 @@ def list_submissions(
         page.offset,
         created_from=created_from,
         created_to=created_to,
+        has_no_source=has_no_source,
+        has_correction=has_correction,
         q=q,
         sort=sort,
     )

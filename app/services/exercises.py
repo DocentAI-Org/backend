@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session, object_session
 
 from app.core.config import Settings, get_settings
@@ -25,6 +25,7 @@ from app.models import (
     ExerciseSubmission,
     LearningRecordEntry,
     Profile,
+    TeacherFlag,
     Topic,
     TopicAssignment,
     TutorSettings,
@@ -485,6 +486,8 @@ def list_submissions(
     offset: int,
     created_from=None,
     created_to=None,
+    has_no_source: bool | None = None,
+    has_correction: bool | None = None,
     q: str | None = None,
     sort: SubmissionSort = "recent",
 ) -> tuple[list[ExerciseSubmission], int]:
@@ -507,6 +510,12 @@ def list_submissions(
         query = query.where(ExerciseSubmission.created_at >= created_from)
     if created_to:
         query = query.where(ExerciseSubmission.created_at <= created_to)
+    if has_no_source is not None:
+        no_source = ExerciseSubmission.explanation_kind == "no_source"
+        query = query.where(no_source if has_no_source else ~no_source)
+    if has_correction is not None:
+        corrected = exists().where(TeacherFlag.submission_id == ExerciseSubmission.id)
+        query = query.where(corrected if has_correction else ~corrected)
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
     created = ExerciseSubmission.created_at
     rows = session.scalars(

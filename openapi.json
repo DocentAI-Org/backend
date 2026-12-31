@@ -5570,6 +5570,38 @@
             }
           },
           {
+            "name": "has_no_source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Has No Source"
+            }
+          },
+          {
+            "name": "has_correction",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Has Correction"
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
