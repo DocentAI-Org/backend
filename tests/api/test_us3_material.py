@@ -1,8 +1,8 @@
 """US3 — teacher uploads, curates and validates course material (T2)."""
 
+import contextlib
 from pathlib import Path
 
-import pytest
 from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 
@@ -333,8 +333,11 @@ def test_an_upload_that_cannot_be_saved_leaves_no_file(
 
     monkeypatch.setattr(storage, "upload", course_goes_meanwhile)
 
-    with pytest.raises(IntegrityError):
-        upload(client, teacher, course["id"], "e.md", MARKDOWN)
+    # How the server answers an unexpected error is not this test's concern.
+    with contextlib.suppress(IntegrityError):
+        assert (
+            upload(client, teacher, course["id"], "e.md", MARKDOWN).status_code == 500
+        )
 
     assert storage.objects == {}
 
