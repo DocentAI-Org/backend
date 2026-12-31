@@ -11,7 +11,7 @@ from app.schemas.me import Me, MeUpdate
 from app.schemas.questionnaires import MyQuestionnaire
 from app.services import course_tags, courses, questionnaires
 
-router = APIRouter(prefix="/me", tags=["me"], responses=error_responses(401, 403))
+router = APIRouter(prefix="/me", tags=["me"], responses=error_responses(401, 403, 503))
 
 
 @router.get("", response_model=Me)

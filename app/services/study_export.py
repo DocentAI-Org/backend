@@ -10,7 +10,7 @@ import zipfile
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import distinct_on
@@ -37,7 +37,8 @@ README = """# DocentAI study export
 
 Pseudonymised data of the students whose latest consent is "given" (specs/011).
 Each student is a `study_ref`, stable across exports. No names, emails, account ids
-or free text.
+or free text. `conversation_id`, `submission_id` and `quiz_id` are stable across exports
+too, and are not the ids of the app.
 Dates are UTC (ISO 8601). Booleans are `true`/`false`; empty means none.
 
 - `students.csv`: one row per consenting student and course: `joined_at`,
@@ -54,10 +55,24 @@ Dates are UTC (ISO 8601). Booleans are `true`/`false`; empty means none.
 """
 
 
-def study_ref(settings: Settings, student_id: uuid.UUID) -> str:
+def _keyed_hash(settings: Settings, value: str) -> str:
     return hmac.new(
-        settings.study_export_secret.encode(), str(student_id).encode(), hashlib.sha256
+        settings.study_export_secret.encode(), value.encode(), hashlib.sha256
     ).hexdigest()
+
+
+def study_ref(settings: Settings, student_id: uuid.UUID) -> str:
+    return _keyed_hash(settings, str(student_id))
+
+
+def row_ref(
+    settings: Settings,
+    kind: Literal["conversation", "submission", "quiz"],
+    row_id: uuid.UUID,
+) -> str:
+    """A conversation, submission or quiz: the teacher API gives their ids next to the
+    student's name, so the raw id would name the student."""
+    return _keyed_hash(settings, f"{kind}:{row_id}")
 
 
 def _cell(value: Any) -> str:
@@ -230,7 +245,10 @@ def build(
                 "request_solution",
                 "created_at",
             ],
-            ((ref[s], *rest) for s, *rest in messages),
+            (
+                (ref[s], course, row_ref(settings, "conversation", row_id), *rest)
+                for s, course, row_id, *rest in messages
+            ),
         ),
         "exercises.csv": _csv(
             [
@@ -243,7 +261,10 @@ def build(
                 "topic_name",
                 "created_at",
             ],
-            ((ref[s], *rest) for s, *rest in exercises),
+            (
+                (ref[s], course, row_ref(settings, "submission", row_id), *rest)
+                for s, course, row_id, *rest in exercises
+            ),
         ),
         "quiz_items.csv": _csv(
             [
@@ -257,7 +278,10 @@ def build(
                 "correct",
                 "answered_at",
             ],
-            ((ref[s], *rest) for s, *rest in quiz_items),
+            (
+                (ref[s], course, row_ref(settings, "quiz", row_id), *rest)
+                for s, course, row_id, *rest in quiz_items
+            ),
         ),
         "tests.csv": _csv(
             [

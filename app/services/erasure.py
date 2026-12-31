@@ -23,6 +23,19 @@ from app.schemas.admin import StudentErasure
 from app.services.interactions import student_ref
 
 
+def _delete_logs(session: Session, settings: Settings, student_id: uuid.UUID) -> int:
+    """The logs hold a keyed hash, not the account id, so nothing cascades to them."""
+    deleted = cast(
+        CursorResult,
+        session.execute(
+            delete(InteractionLog).where(
+                InteractionLog.student_ref == student_ref(settings, student_id)
+            )
+        ),
+    )
+    return deleted.rowcount
+
+
 def erase_student(
     session: Session,
     auth_admin: AuthAdminClient,
@@ -31,7 +44,21 @@ def erase_student(
 ) -> StudentErasure:
     profile = session.get(Profile, student_id)
     if profile is None:
-        raise not_found("Student")
+        # Logs without an account: an earlier erasure deleted the account in Auth, but
+        # its transaction was lost. This one finishes it.
+        logs = _delete_logs(session, settings, student_id)
+        if not logs:
+            raise not_found("Student")
+        return StudentErasure(
+            student_id=student_id,
+            courses=0,
+            conversations=0,
+            messages=0,
+            exercise_submissions=0,
+            quizzes=0,
+            test_attempts=0,
+            interaction_logs=logs,
+        )
     if profile.role != "student":
         # A teacher's courses hold every student's work; erasing them is not this.
         raise ApiError(409, "not_a_student", "Only student accounts can be erased.")
@@ -57,16 +84,8 @@ def erase_student(
         "test_attempts": owned(TestAttempt),
     }
 
-    # The logs hold a keyed hash, not the account id, so nothing cascades to them.
     # They go first, in the request's transaction: if the auth call fails, they stay.
-    logs = cast(
-        CursorResult,
-        session.execute(
-            delete(InteractionLog).where(
-                InteractionLog.student_ref == student_ref(settings, student_id)
-            )
-        ),
-    ).rowcount
+    logs = _delete_logs(session, settings, student_id)
     session.flush()
     session.expunge(profile)
     # Deleting auth.users cascades to the profile and every row that references it.

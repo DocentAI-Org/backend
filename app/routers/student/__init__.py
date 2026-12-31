@@ -17,7 +17,7 @@ from app.routers.student import (
 router = APIRouter(
     prefix="/student",
     dependencies=[Depends(require_role("student"))],
-    responses=error_responses(401, 403),
+    responses=error_responses(401, 403, 503),
 )
 router.include_router(courses.router)
 router.include_router(chat.router)

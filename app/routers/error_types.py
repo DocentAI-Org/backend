@@ -8,7 +8,7 @@ from app.models import ErrorType
 from app.schemas.exercises import ErrorTaxonomy, ErrorTypeView, Localized
 
 router = APIRouter(
-    prefix="/error-types", tags=["exercises"], responses=error_responses(401, 403)
+    prefix="/error-types", tags=["exercises"], responses=error_responses(401, 403, 503)
 )
 
 

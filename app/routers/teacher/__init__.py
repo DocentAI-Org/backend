@@ -20,7 +20,7 @@ from app.routers.teacher import (
 router = APIRouter(
     prefix="/teacher",
     dependencies=[Depends(require_role("teacher"))],
-    responses=error_responses(401, 403),
+    responses=error_responses(401, 403, 503),
 )
 router.include_router(courses.router)
 router.include_router(documents.router)

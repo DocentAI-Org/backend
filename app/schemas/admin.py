@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 from app.core.types import AccountStatus, Role
 from app.models import Profile
-from app.schemas.common import ApiModel
+from app.schemas.common import ApiModel, CleanText
 
 
 class AdminUser(ApiModel):
@@ -32,7 +32,7 @@ class AdminUser(ApiModel):
 
 class TeacherCreate(BaseModel):
     email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=254)
-    display_name: str = Field(min_length=1, max_length=80)
+    display_name: CleanText = Field(min_length=1, max_length=80)
     password: str | None = Field(default=None, min_length=12, max_length=128)
 
 

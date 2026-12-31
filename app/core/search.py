@@ -6,6 +6,8 @@ from typing import Annotated
 from fastapi import Query
 from sqlalchemy import ColumnElement, and_, func, literal, or_, true
 
+from app.schemas.common import CleanText
+
 
 def _folded(value) -> ColumnElement[str]:
     return func.lower(func.extensions.unaccent(func.coalesce(value, "")))
@@ -33,4 +35,6 @@ def matches(q: str | None, *fields) -> ColumnElement[bool]:
     return and_(*(or_(*(contains(f, w) for f in fields)) for w in terms))
 
 
-Search = Annotated[str | None, Query(max_length=200, description="Words to look for.")]
+Search = Annotated[
+    CleanText | None, Query(max_length=200, description="Words to look for.")
+]

@@ -1,7 +1,17 @@
 import uuid
-from typing import Annotated
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.routing import APIRoute
 
 from app.core.config import get_settings
 from app.core.db import DbSession, SessionFactoryDep
@@ -14,7 +24,28 @@ from app.llm.client import LLMClient, get_llm
 from app.schemas.documents import Document, Fragment, FragmentUpdate, SignedUrl
 from app.services import courses, documents
 
-router = APIRouter(prefix="/courses/{course_id}/documents", tags=["teacher: material"])
+
+class SizedRoute(APIRoute):
+    """FastAPI reads the whole body before any dependency runs, so the declared size is
+    checked here."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle = super().get_route_handler()
+
+        async def sized(request: Request) -> Response:
+            documents.check_declared_size(
+                get_settings(), request.headers.get("content-length")
+            )
+            return await handle(request)
+
+        return sized
+
+
+router = APIRouter(
+    prefix="/courses/{course_id}/documents",
+    tags=["teacher: material"],
+    route_class=SizedRoute,
+)
 
 Storage = Annotated[StorageClient, Depends(get_storage)]
 LLM = Annotated[LLMClient, Depends(get_llm)]
@@ -93,7 +124,7 @@ def read_document(
     return documents.to_schema(session, document)
 
 
-@router.delete("/{document_id}", status_code=204, responses=error_responses(404))
+@router.delete("/{document_id}", status_code=204, responses=error_responses(404, 503))
 def delete_document(
     course_id: uuid.UUID,
     document_id: uuid.UUID,

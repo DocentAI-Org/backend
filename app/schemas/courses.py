@@ -54,7 +54,7 @@ class CourseStudent(BaseModel):
 
 
 class JoinCourse(BaseModel):
-    class_code: str = Field(min_length=1, max_length=20)
+    class_code: CleanText = Field(min_length=1, max_length=20)
 
 
 class StudentCourse(BaseModel):

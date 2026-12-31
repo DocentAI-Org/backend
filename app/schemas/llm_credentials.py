@@ -8,14 +8,16 @@ from pydantic import BaseModel, Field, HttpUrl, SecretStr, model_validator
 
 from app.core.config import Provider
 from app.core.types import CredentialProvider
+from app.schemas.common import CleanText
 
 
 class CredentialCreate(BaseModel):
     provider: CredentialProvider
-    label: str = Field(min_length=1, max_length=80)
+    label: CleanText = Field(min_length=1, max_length=80)
     base_url: HttpUrl | None = Field(
         default=None,
-        description="Required for an OpenAI-compatible API; none for OpenRouter.",
+        description="Required for an OpenAI-compatible API, and only for it. A "
+        "deployed server takes public https addresses only.",
     )
     api_key: SecretStr = Field(min_length=8, max_length=500)
 
@@ -23,15 +25,15 @@ class CredentialCreate(BaseModel):
     def address(self) -> "CredentialCreate":
         if self.provider == "openai_compatible" and self.base_url is None:
             raise ValueError("An OpenAI-compatible API needs its base_url.")
-        # OpenRouter keys use the server's OPENROUTER_BASE_URL (specs/026).
-        if self.provider == "openrouter" and self.base_url is not None:
-            raise ValueError("An OpenRouter key takes no base_url.")
+        # The others have their own address, which the server knows (specs/026).
+        if self.provider != "openai_compatible" and self.base_url is not None:
+            raise ValueError("Only an OpenAI-compatible API takes a base_url.")
         return self
 
 
 class CredentialUpdate(BaseModel):
-    label: str | None = Field(default=None, min_length=1, max_length=80)
-    offered_models: list[str] | None = Field(
+    label: CleanText | None = Field(default=None, min_length=1, max_length=80)
+    offered_models: list[CleanText] | None = Field(
         default=None, description="Models courses may use; omitted keeps them."
     )
 

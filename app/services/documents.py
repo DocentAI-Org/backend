@@ -28,6 +28,8 @@ from app.services.parsing import (
 
 logger = logging.getLogger(__name__)
 EMBEDDING_BATCH = 32
+# Room for the boundaries and headers around the file in the request.
+MULTIPART_OVERHEAD = 64 * 1024
 STORAGE_EXTENSIONS = {"pdf": "pdf", "docx": "docx", "markdown": "md"}
 
 
@@ -84,6 +86,27 @@ def to_schema(session: Session, document: Document) -> schemas.Document:
     )
 
 
+def _too_large(settings: Settings) -> ApiError:
+    return ApiError(
+        413,
+        "file_too_large",
+        f"Files are limited to {settings.max_upload_mb} MB.",
+        {"max_mb": settings.max_upload_mb},
+    )
+
+
+def check_declared_size(settings: Settings, content_length: str | None) -> None:
+    """Refuses a request too large to hold an accepted file, before reading it."""
+    if content_length is None or not content_length.isdecimal():
+        return
+    if int(content_length) > settings.max_upload_bytes + MULTIPART_OVERHEAD:
+        raise _too_large(settings)
+
+
+def _unavailable() -> ApiError:
+    return ApiError(503, "storage_unavailable", "File storage is unavailable.")
+
+
 def store_upload(
     session: Session,
     storage: StorageClient,
@@ -99,15 +122,12 @@ def store_upload(
             415, "unsupported_file_type", "Only PDF, DOCX and Markdown are accepted."
         )
     if len(content) > settings.max_upload_bytes:
-        raise ApiError(
-            413,
-            "file_too_large",
-            f"Files are limited to {settings.max_upload_mb} MB.",
-            {"max_mb": settings.max_upload_mb},
-        )
+        raise _too_large(settings)
     # Only the base name is kept, and it never reaches the storage key: a name
     # such as "../../x" must not address another object in the bucket.
-    display_name = PurePath(file_name.replace("\\", "/")).name.strip() or "documento"
+    # Postgres text cannot store NUL.
+    clean_name = file_name.replace("\\", "/").replace("\x00", "")
+    display_name = PurePath(clean_name).name.strip() or "documento"
     document = Document(
         id=uuid.uuid4(),
         course_id=course.id,
@@ -121,12 +141,18 @@ def store_upload(
     try:
         storage.upload(document.storage_path, content, CONTENT_TYPES[file_type])
     except StorageError as exc:
-        raise ApiError(
-            503, "storage_unavailable", "File storage is unavailable."
-        ) from exc
-    session.add(document)
-    session.flush()
-    session.refresh(document)
+        raise _unavailable() from exc
+    try:
+        session.add(document)
+        session.flush()
+        session.refresh(document)
+        session.commit()
+    except Exception:
+        try:
+            storage.delete(document.storage_path)
+        except StorageError:
+            logger.warning("The file of an upload that failed is still stored")
+        raise
     return document
 
 
@@ -241,13 +267,17 @@ def exclude(session: Session, document: Document) -> Document:
 
 
 def delete(session: Session, storage: StorageClient, document: Document) -> None:
+    """The row's deletion is sent first, so whatever could refuse it does so while the
+    file exists, and is undone if Storage fails. If the commit itself fails, the row
+    outlives its file and deleting it again works; a file without its row would stay
+    for good."""
     path = document.storage_path
     session.delete(document)
     session.flush()
     try:
         storage.delete(path)
-    except StorageError:
-        logger.warning("Could not delete stored file for document %s", document.id)
+    except StorageError as exc:
+        raise _unavailable() from exc
 
 
 DocumentSort = Literal["recent", "name"]
@@ -302,7 +332,5 @@ def signed_url(
             document.storage_path, settings.signed_url_ttl_seconds
         )
     except StorageError as exc:
-        raise ApiError(
-            503, "storage_unavailable", "File storage is unavailable."
-        ) from exc
+        raise _unavailable() from exc
     return schemas.SignedUrl(url=url, expires_at=expires_at)

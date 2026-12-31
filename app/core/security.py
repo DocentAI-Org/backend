@@ -1,5 +1,6 @@
 """Supabase JWT verification and role dependencies (AGENTS.md II, research R8)."""
 
+import json
 import uuid
 from collections.abc import Callable
 from functools import lru_cache
@@ -11,7 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.config import Settings, get_settings
 from app.core.db import DbSession
-from app.core.errors import forbidden, unauthenticated
+from app.core.errors import ApiError, forbidden, unauthenticated
 from app.models import Profile
 
 bearer_scheme = HTTPBearer(auto_error=False, description="Supabase Auth access token")
@@ -20,6 +21,17 @@ bearer_scheme = HTTPBearer(auto_error=False, description="Supabase Auth access t
 @lru_cache
 def _jwks_client(url: str) -> jwt.PyJWKClient:
     return jwt.PyJWKClient(url, cache_keys=True)
+
+
+def _signing_key(url: str, token: str) -> jwt.PyJWK:
+    try:
+        return _jwks_client(url).get_signing_key_from_jwt(token)
+    # Not a verdict on the session: a 401 would sign the user out. A gateway's error
+    # page is not JSON.
+    except (jwt.PyJWKClientConnectionError, OSError, json.JSONDecodeError) as exc:
+        raise ApiError(
+            503, "auth_unavailable", "The authentication service is unreachable."
+        ) from exc
 
 
 def verify_token(token: str, settings: Settings) -> uuid.UUID:
@@ -35,7 +47,7 @@ def verify_token(token: str, settings: Settings) -> uuid.UUID:
             jwks_url = (
                 f"{settings.supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
             )
-            key = _jwks_client(jwks_url).get_signing_key_from_jwt(token)
+            key = _signing_key(jwks_url, token)
             algorithms = ["ES256", "RS256", "EdDSA"]
         claims = jwt.decode(
             token,

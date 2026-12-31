@@ -244,3 +244,21 @@ def test_an_auth_failure_deletes_nothing(
     db.expire_all()
     assert linked_rows(db, student.id) == before
     assert log_count(db, student.id) == logs
+
+
+def test_a_retry_finishes_an_erasure_that_lost_its_transaction(
+    client, db, admin, student, auth_admin, erasable
+) -> None:
+    logs = log_count(db, student.id)
+    # Auth deleted the account, but the request's transaction never committed.
+    auth_admin.delete_user(student.id)
+    db.expire_all()
+    assert log_count(db, student.id) == logs > 0
+
+    response = erase(client, admin, student.id)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["interaction_logs"] == logs
+    assert response.json()["conversations"] == 0
+    assert log_count(db, student.id) == 0
+    assert erase(client, admin, student.id).status_code == 404

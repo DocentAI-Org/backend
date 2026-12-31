@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     Field,
     StringConstraints,
     field_validator,
@@ -15,6 +16,7 @@ from pydantic import (
 
 from app.core.config import Effort, Provider, Task
 from app.core.types import Period
+from app.schemas.common import strip_nul
 
 CountedTask = Literal["tutor", "feedback", "review"]
 COUNTED_TASKS: tuple[CountedTask, ...] = ("tutor", "feedback", "review")
@@ -74,7 +76,13 @@ class Retrieval(BaseModel):
     history_messages: int = Field(ge=0, le=20, description="Earlier messages kept.")
 
 
-Instruction = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+# Not CleanText: with the length outside it, the contract would split each model that
+# holds an Instruction in two, for requests and for responses.
+Instruction = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=2000),
+    BeforeValidator(strip_nul),
+]
 
 
 class Instructions(BaseModel):

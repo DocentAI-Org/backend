@@ -83,6 +83,65 @@ def test_an_openai_compatible_key_needs_its_address(client, admin) -> None:
     assert add_study(client, admin, with_url)["base_url"] == "https://api.mistral.ai/v1"
 
 
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "openrouter"])
+def test_only_an_openai_compatible_key_takes_an_address(
+    client, admin, provider
+) -> None:
+    body = {**OPENAI, "provider": provider, "base_url": "https://api.mistral.ai/v1"}
+
+    assert client.post(ADMIN, headers=admin.headers, json=body).status_code == 422
+
+
+@pytest.fixture
+def staging(client, monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "staging")
+    monkeypatch.setenv("STUDY_EXPORT_SECRET", "test-export-secret")
+    get_settings.cache_clear()
+    yield
+    monkeypatch.undo()
+    get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://93.184.215.14/v1",
+        "https://127.0.0.1/v1",
+        "https://localhost:8000/v1",
+        "https://2130706433/v1",
+        "https://169.254.169.254/latest",
+        "https://[::1]/v1",
+        "https://10.0.0.7/v1",
+    ],
+)
+def test_a_deployed_server_takes_only_public_https_addresses(
+    client, db, admin, staging, address
+) -> None:
+    body = {**OPENAI, "provider": "openai_compatible", "base_url": address}
+
+    response = client.post(ADMIN, headers=admin.headers, json=body)
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "address_not_allowed"
+    assert db.scalar(select(LLMCredential.id)) is None
+
+
+def test_a_deployed_server_takes_a_public_address(client, admin, staging) -> None:
+    body = {**OPENAI, "provider": "openai_compatible"}
+
+    saved = add_study(client, admin, {**body, "base_url": "https://93.184.215.14/v1"})
+
+    assert saved["base_url"] == "https://93.184.215.14/v1"
+
+
+def test_development_takes_a_local_address(client, admin) -> None:
+    body = {**OPENAI, "provider": "openai_compatible"}
+
+    saved = add_study(client, admin, {**body, "base_url": "http://localhost:11434/v1"})
+
+    assert saved["base_url"] == "http://localhost:11434/v1"
+
+
 def test_without_a_master_key_no_key_can_be_stored(client, admin, monkeypatch) -> None:
     # Empty, not unset: a developer's .env may hold one.
     monkeypatch.setenv("LLM_CREDENTIALS_KEY", "")

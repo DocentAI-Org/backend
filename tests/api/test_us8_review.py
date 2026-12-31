@@ -191,3 +191,34 @@ def test_admin_exports_the_evaluation_set(client, admin, teacher, student) -> No
     assert item["correction"] == "Hay que dividir entre 2."
     assert item["citations"][0]["document_name"] == "ecuaciones.md"
     assert "Lucas" not in str(item)
+
+
+def test_the_evaluation_set_leaves_out_students_without_consent(
+    client, admin, teacher, student
+) -> None:
+    room, _, exchange = _conversation_with_answer(client, teacher, student)
+    client.put(
+        f"/v1/teacher/courses/{room.course_id}/messages/"
+        f"{exchange['tutor_message']['id']}/flag",
+        headers=teacher.headers,
+        json={"category": "incorrect", "correction": "Hay que dividir entre 2."},
+    )
+    submission = submit(client, student, room.course_id).json()
+    flagged = client.put(
+        f"/v1/teacher/courses/{room.course_id}/submissions/{submission['id']}/flag",
+        headers=teacher.headers,
+        json={"category": "poor", "correction": "Falta un paso."},
+    )
+    assert flagged.status_code == 200, flagged.text
+
+    def corrections() -> tuple[set[str], int]:
+        page = client.get("/v1/admin/evaluation-set", headers=admin.headers).json()
+        mine = [i for i in page["items"] if i["course_id"] == room.course_id]
+        return {i["correction"] for i in mine}, page["total"]
+
+    before, total = corrections()
+    assert before == {"Hay que dividir entre 2.", "Falta un paso."}
+
+    client.delete("/v1/student/consent", headers=student.headers)
+
+    assert corrections() == (set(), total - 2)
