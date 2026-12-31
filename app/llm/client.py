@@ -12,7 +12,7 @@ import anthropic
 from openai import OpenAI, OpenAIError
 
 from app.core.config import Effort, Provider, Route, Settings, Task, get_settings
-from app.llm import openrouter
+from app.llm import openrouter, outbound
 from app.llm.credentials import CredentialAccess
 
 # A valid JSON escape, or a lone backslash: models write LaTeX (\sqrt, \() unescaped.
@@ -267,6 +267,9 @@ def _provider(
         api_key=api_key,
         timeout=settings.llm_timeout_seconds,
         max_retries=1,
+        http_client=outbound.http_client(settings)
+        if credential and credential.base_url
+        else None,
     )
     if name == "openrouter":
         # Students' messages are not kept or trained on upstream (specs/026 FR-010).

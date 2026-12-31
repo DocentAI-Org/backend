@@ -4,11 +4,13 @@ checked with the provider, encrypted, and never returned."""
 
 import uuid
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Provider, Settings
 from app.core.errors import ApiError, not_found
+from app.llm import outbound
 from app.llm.catalog import Catalog
 from app.llm.credentials import CredentialAccess, decrypt, encrypt
 from app.models import LLMCredential, Profile
@@ -71,6 +73,23 @@ def _rows(session: Session, course_id: uuid.UUID | None) -> list[LLMCredential]:
     )
 
 
+def _unreachable() -> ApiError:
+    return ApiError(
+        422, "provider_unreachable", "The provider does not answer; try again later."
+    )
+
+
+def _check_address(settings: Settings, base_url: str) -> None:
+    if settings.environment == "development":
+        return
+    try:
+        outbound.public_address(httpx.URL(base_url))
+    except outbound.AddressNotAllowed as exc:
+        raise ApiError(422, "address_not_allowed", str(exc)) from exc
+    except httpx.ConnectError as exc:
+        raise _unreachable() from exc
+
+
 def create(
     session: Session,
     settings: Settings,
@@ -82,6 +101,8 @@ def create(
     master = _master(settings)
     key = payload.api_key.get_secret_value()
     base_url = str(payload.base_url).rstrip("/") if payload.base_url else None
+    if base_url:
+        _check_address(settings, base_url)
     probe = CredentialAccess(
         uuid.uuid4(), CHAT_PROVIDER[payload.provider], payload.label, base_url, key
     )
@@ -89,11 +110,7 @@ def create(
     if checked == "rejected":
         raise ApiError(422, "key_rejected", "The provider does not accept this key.")
     if checked == "unreachable":
-        raise ApiError(
-            422,
-            "provider_unreachable",
-            "The provider does not answer; try again later.",
-        )
+        raise _unreachable()
     row = LLMCredential(
         course_id=course_id,
         provider=payload.provider,

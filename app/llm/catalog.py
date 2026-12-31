@@ -5,14 +5,14 @@ those of each stored credential, cached for a few minutes."""
 import time
 import uuid
 from functools import lru_cache
-from typing import Protocol
+from typing import Any, Protocol
 
 import anthropic
 import httpx
 from openai import OpenAI, OpenAIError
 
 from app.core.config import Provider, Settings, get_settings
-from app.llm import openrouter
+from app.llm import openrouter, outbound
 from app.llm.credentials import CredentialAccess
 from app.llm.openrouter import KeyCheck
 from app.schemas.ai_settings import ModelInfo, ModelSource
@@ -65,20 +65,39 @@ def _ollama(settings: Settings) -> list[ModelInfo]:
     return models
 
 
-def _openai_models(base_url: str, api_key: str | None) -> list[ModelInfo]:
-    client = OpenAI(
-        base_url=base_url, api_key=api_key, timeout=TIMEOUT_SECONDS, max_retries=0
-    )
-    return [ModelInfo(id=m.id) for m in client.models.list()]
+def _listed(payload: Any) -> list[dict[str, Any]]:
+    """The entries of a provider's model list. Raises ValueError for any other reply,
+    which the SDKs read as an empty list."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, list):
+        raise ValueError("The reply is not a model list.")
+    models = [m for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)]
+    if data and not models:
+        raise ValueError("The reply is not a model list.")
+    return models
+
+
+def _openai_models(
+    base_url: str, api_key: str | None, http_client: Any = None
+) -> list[ModelInfo]:
+    with OpenAI(
+        base_url=base_url,
+        api_key=api_key,
+        timeout=TIMEOUT_SECONDS,
+        max_retries=0,
+        http_client=http_client,
+    ) as client:
+        reply = client.models.with_raw_response.list().http_response.json()
+    return [ModelInfo(id=m["id"]) for m in _listed(reply)]
 
 
 def _anthropic_models(api_key: str | None) -> list[ModelInfo]:
     client = anthropic.Anthropic(
         api_key=api_key, timeout=TIMEOUT_SECONDS, max_retries=0
     )
-    return [
-        ModelInfo(id=m.id, label=m.display_name) for m in client.models.list(limit=100)
-    ]
+    # The most a page can hold: more models than Anthropic has.
+    reply = client.models.with_raw_response.list(limit=1000).http_response.json()
+    return [ModelInfo(id=m["id"], label=m.get("display_name")) for m in _listed(reply)]
 
 
 def _openai(settings: Settings) -> list[ModelInfo]:
@@ -99,14 +118,23 @@ def _openrouter(settings: Settings) -> list[ModelInfo]:
     return _openrouter_models(settings, settings.openrouter_api_key)
 
 
+def _sendable(api_key: str) -> bool:
+    """Whether the key fits in a header; no provider issues one that does not."""
+    return api_key.isascii() and api_key.isprintable()
+
+
 def _credential_models(credential: CredentialAccess, settings: Settings) -> list:
+    if not _sendable(credential.api_key):
+        raise ValueError("The key cannot be sent in a header.")
     if credential.provider == "openrouter":
         return _openrouter_models(settings, credential.api_key)
     if credential.provider == "anthropic":
         return _anthropic_models(credential.api_key)
-    return _openai_models(
-        credential.base_url or settings.openai_base_url, credential.api_key
-    )
+    if credential.base_url:
+        return _openai_models(
+            credential.base_url, credential.api_key, outbound.http_client(settings)
+        )
+    return _openai_models(settings.openai_base_url, credential.api_key)
 
 
 class ModelCatalog:
@@ -134,7 +162,7 @@ class ModelCatalog:
         }
         try:
             models = fetch[provider](self._settings)
-        # ValueError: a reply that is not a model list (OpenRouter, specs/026).
+        # ValueError: a reply that is not a model list.
         except (
             httpx.HTTPError,
             OpenAIError,
@@ -168,6 +196,8 @@ class ModelCatalog:
         return [s for p in self._configured() if (s := self.source(p)) is not None]
 
     def check_key(self, credential: CredentialAccess) -> KeyCheck:
+        if not _sendable(credential.api_key):
+            return "rejected"
         if credential.provider == "openrouter":
             return openrouter.check_key(
                 self._settings.openrouter_base_url, credential.api_key
@@ -179,7 +209,7 @@ class ModelCatalog:
         except OpenAIError as exc:
             status = getattr(exc, "status_code", None)
             return "rejected" if status in (401, 403) else "unreachable"
-        except (anthropic.AnthropicError, httpx.HTTPError):
+        except (anthropic.AnthropicError, httpx.HTTPError, ValueError):
             return "unreachable"
         return "ok"
 

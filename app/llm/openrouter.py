@@ -85,7 +85,15 @@ def check_key(
         return "unreachable"
     if response.status_code in (401, 403):
         return "rejected"
-    return "ok" if response.is_success else "unreachable"
+    if not response.is_success:
+        return "unreachable"
+    try:
+        reply = response.json()
+    except ValueError:
+        return "unreachable"
+    # A page or another object is not the key's details: something else answered.
+    known = isinstance(reply, dict) and isinstance(reply.get("data"), dict)
+    return "ok" if known else "unreachable"
 
 
 class PriceTable:
