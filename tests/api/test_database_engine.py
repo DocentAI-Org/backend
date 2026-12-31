@@ -34,15 +34,14 @@ def test_the_pool_follows_the_settings(monkeypatch, app_engine) -> None:
 
 
 def test_database_errors_do_not_quote_what_was_stored(app_engine) -> None:
+    # Apart from the statement: a traceback prints the source lines of the call.
+    note = {"body": "Soy Lucas, lucas@example.org"}
     with app_engine.connect() as connection:
         connection.execute(
             text("create temp table notes (body text check (body = '')) on commit drop")
         )
         with pytest.raises(IntegrityError) as caught:
-            connection.execute(
-                text("insert into notes values (:body)"),
-                {"body": "Soy Lucas, lucas@example.org"},
-            )
+            connection.execute(text("insert into notes values (:body)"), note)
 
     printed = "".join(traceback.format_exception(caught.value))
     # Neither SQLAlchemy's parameters nor PostgreSQL's "Failing row contains (...)".
