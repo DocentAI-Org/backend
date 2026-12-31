@@ -86,6 +86,7 @@ def test_replaced_references_read_as_spanish() -> None:
         ),
         ("El fragmento F1 lo explica.", "El material lo explica."),
         ("Quita el paréntesis (ver F1, F2).", "Quita el paréntesis."),
+        ("Quita el paréntesis [F1].", "Quita el paréntesis."),
         ("Quita el paréntesis (según el fragmento F2).", "Quita el paréntesis."),
         ("Quita el paréntesis; véase el fragmento F3.", "Quita el paréntesis."),
     ):

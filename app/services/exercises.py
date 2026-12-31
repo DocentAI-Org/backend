@@ -56,7 +56,7 @@ _REF_CLEANUP = [
     (
         re.compile(
             r"(?:^|\s+|(?<=[^\w\s\\]))"
-            rf"\(\s*(?:(?i:ver|véase|según)\s+)?{_FRAGMENTS}{_REFS}\s*\)"
+            rf"[(\[]\s*(?:(?i:ver|véase|según)\s+)?{_FRAGMENTS}{_REFS}\s*[)\]]"
         ),
         "",
     ),
