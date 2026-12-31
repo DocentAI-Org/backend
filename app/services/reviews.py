@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.errors import ApiError, not_found
 from app.llm.client import ChatResult, LLMClient, LLMError
-from app.llm.prompts import load_labels, load_prompt
+from app.llm.prompts import as_data, load_labels, load_prompt
 from app.models import (
     Citation,
     Enrolment,
@@ -69,12 +69,13 @@ def _text(value: object) -> str | None:
 
 
 def validate_review(
-    data: dict, fragment_count: int, statement: str = ""
+    data: dict, fragment_count: int, statement: str = "", content: str = ""
 ) -> Review | None:
     """Accepts the review only if grounded and with something to practise (FR-004).
 
     A worked example or practice item that copies the student's own equation is dropped:
-    the review must not solve the student's exercise (US2 AS4).
+    the review must not solve the student's exercise (US2 AS4). `content` is the
+    material and the exercise the model was given.
     """
     own = expressions(statement)
     explanation = _text(data.get("explanation"))
@@ -96,10 +97,12 @@ def validate_review(
     if example and copies(example, own):
         example = None
     return Review(
-        explanation=exercises.without_fragment_refs(explanation),
+        explanation=exercises.without_fragment_refs(explanation, content),
         cited_indexes=indexes,
         practice=statements,
-        worked_example=exercises.without_fragment_refs(example) if example else None,
+        worked_example=exercises.without_fragment_refs(example, content)
+        if example
+        else None,
     )
 
 
@@ -128,14 +131,14 @@ def build_review_messages(
 ) -> list[dict[str, str]]:
     """Only course material, the pattern and the exercise; no personal data."""
     topic = f"\nTema: {topic_name}" if topic_name else ""
+    error = f"{error_type.label_es}: {error_type.description_es}{topic}"
     return [
         {
             "role": "user",
             "content": f"{tutor.material_block(hits)}\n\n"
-            f"<error>\n{error_type.label_es}: {error_type.description_es}{topic}\n"
-            f"</error>\n\n"
-            f"<enunciado>\n{submission.problem_statement}\n</enunciado>\n\n"
-            f"<respuesta>\n{submission.worked_answer}\n</respuesta>",
+            f"<error>\n{as_data(error)}\n</error>\n\n"
+            f"<enunciado>\n{as_data(submission.problem_statement)}\n</enunciado>\n\n"
+            f"<respuesta>\n{as_data(submission.worked_answer)}\n</respuesta>",
         }
     ]
 
@@ -269,7 +272,14 @@ def _create(
             task="review",
             route=ai.route("review"),
         )
-        review = validate_review(result.data, len(hits), submission.problem_statement)
+        review = validate_review(
+            result.data,
+            len(hits),
+            submission.problem_statement,
+            tutor.content_text(
+                hits, submission.problem_statement, submission.worked_answer
+            ),
+        )
     tutor.ensure_still_allowed(session, settings, enrolment)
 
     row = MistakeReview(

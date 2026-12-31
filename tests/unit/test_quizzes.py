@@ -26,6 +26,23 @@ def test_a_grounded_draft_is_accepted_and_cleaned() -> None:
     assert question.difficulty == 2
 
 
+def test_names_that_look_like_fragment_ids_are_kept() -> None:
+    forces = DRAFT | {
+        "statement": "Dos fuerzas F1 = 3 N y F2 = 4 N son perpendiculares. ¿Cuánto "
+        "vale la resultante?",
+        "explanation": "La resultante de las dos fuerzas (F1 y F2) es 5 N (F3).",
+    }
+    [question] = validate_drafts({"questions": [forces]}, fragment_count=3, limit=5)
+    assert question.statement == forces["statement"]
+    assert question.explanation == "La resultante de las dos fuerzas (F1 y F2) es 5 N."
+
+    crossed = DRAFT | {"statement": "¿Qué plantas forman la primera generación (F1)?"}
+    [question] = validate_drafts(
+        {"questions": [crossed]}, fragment_count=2, limit=5, content="La F1 es uniforme"
+    )
+    assert question.statement == crossed["statement"]
+
+
 def test_the_correct_option_may_be_a_letter_or_an_index() -> None:
     for correct, expected in (("a", "2x - 3"), ("D", "x - 6"), (2, "2x + 6")):
         [question] = validate_drafts(

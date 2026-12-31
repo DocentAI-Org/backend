@@ -15,7 +15,7 @@ from app.core.config import Settings
 from app.core.errors import ApiError, not_found
 from app.core.types import InteractionKind
 from app.llm.client import LLMClient, LLMError
-from app.llm.prompts import load_labels, load_prompt
+from app.llm.prompts import as_attribute, as_data, load_labels, load_prompt
 from app.models import (
     Citation,
     Conversation,
@@ -146,13 +146,11 @@ def teacher_block(settings: Settings, text: str | None) -> str:
     """The teacher's instructions (spec 019), after the rules and before the reply
     format (text after the format made a small model drop "cited"). They are data in
     their own block, which they cannot close."""
-    clean = (
-        (text or "").replace(f"</{TEACHER_TAG}>", "").replace(f"<{TEACHER_TAG}>", "")
-    )
-    if not clean.strip():
+    clean = as_data((text or "").strip())
+    if not clean:
         return ""
     label = load_labels("policies", settings.tutor_language)["teacher_instructions"]
-    return f"\n\n{label}\n<{TEACHER_TAG}>\n{clean.strip()}\n</{TEACHER_TAG}>"
+    return f"\n\n{label}\n<{TEACHER_TAG}>\n{clean}\n</{TEACHER_TAG}>"
 
 
 def build_system_prompt(
@@ -184,14 +182,15 @@ def build_messages(
     turns = [
         {
             "role": "user" if m.author == "student" else "assistant",
-            "content": m.text[:HISTORY_CHARS],
+            "content": as_data(m.text[:HISTORY_CHARS]),
         }
         for m in history
     ]
     turns.append(
         {
             "role": "user",
-            "content": f"{material_block(hits)}\n\n<pregunta>\n{question}\n</pregunta>",
+            "content": f"{material_block(hits)}\n\n"
+            f"<pregunta>\n{as_data(question)}\n</pregunta>",
         }
     )
     return turns
@@ -202,13 +201,19 @@ def material_block(hits: list[Hit], topic_refs: list[str | None] | None = None) 
     the topic of each one when given (spec 009)."""
     refs = topic_refs or [None] * len(hits)
     material = "\n\n".join(
-        f'<fragmento id="F{i}" '
-        f'fuente="{hit.document_name}, {hit.fragment.location_label}"'
+        f'<fragmento id="F{i}" fuente="'
+        + as_attribute(f"{hit.document_name}, {hit.fragment.location_label}")
+        + '"'
         + (f' tema="{ref}"' if ref else "")
-        + f">\n{hit.fragment.text}\n</fragmento>"
+        + f">\n{as_data(hit.fragment.text)}\n</fragmento>"
         for i, (hit, ref) in enumerate(zip(hits, refs, strict=True), start=1)
     )
     return f"<material>\n{material}\n</material>"
+
+
+def content_text(hits: list[Hit], *texts: str) -> str:
+    """The material and texts given to the model, without its prompt's own marks."""
+    return "\n".join([*(hit.fragment.text for hit in hits), *texts])
 
 
 # --- Conversation flow ------------------------------------------------------------

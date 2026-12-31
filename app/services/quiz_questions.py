@@ -17,7 +17,7 @@ from app.core.errors import ApiError, not_found
 from app.core.search import matches
 from app.core.types import KeyCheck
 from app.llm.client import ChatResult, LLMClient, LLMError
-from app.llm.prompts import load_labels, load_prompt
+from app.llm.prompts import as_data, load_labels, load_prompt
 from app.models import (
     Citation,
     Course,
@@ -59,9 +59,9 @@ def statement_key(statement: str) -> str:
     return re.sub(r"\s+", " ", statement).strip().rstrip(".?¿!¡").casefold()
 
 
-def _text(value: object, limit: int) -> str | None:
+def _text(value: object, limit: int, content: str) -> str | None:
     if isinstance(value, str) and value.strip():
-        return exercises.without_fragment_refs(value.strip())[:limit] or None
+        return exercises.without_fragment_refs(value.strip(), content)[:limit] or None
     return None
 
 
@@ -117,9 +117,14 @@ def _difficulty(value: object) -> int:
 
 
 def validate_drafts(
-    data: dict, fragment_count: int, limit: int, existing: set[str] | None = None
+    data: dict,
+    fragment_count: int,
+    limit: int,
+    existing: set[str] | None = None,
+    content: str = "",
 ) -> list[Draft]:
-    """The usable drafts, grounded and well formed (FR-003); the rest are dropped."""
+    """The usable drafts, grounded and well formed (FR-003); the rest are dropped.
+    `content` is the material and the topic the model was given."""
     drafts = data.get("questions") if isinstance(data, dict) else None
     if not isinstance(drafts, list):
         return []
@@ -130,9 +135,10 @@ def validate_drafts(
             break
         if not isinstance(item, dict):
             continue
-        statement = _text(item.get("statement"), STATEMENT_CHARS)
-        explanation = _text(item.get("explanation"), STATEMENT_CHARS)
+        statement = _text(item.get("statement"), STATEMENT_CHARS, content)
         options = _options(item.get("options"))
+        question = "\n".join([content, statement or "", *(options or [])])
+        explanation = _text(item.get("explanation"), STATEMENT_CHARS, question)
         correct = _correct_index(item.get("correct"))
         cited = item.get("cited")
         if (
@@ -190,7 +196,7 @@ def check_keys(
                 {
                     "role": "user",
                     "content": f"{tutor.material_block(hits)}\n\n"
-                    f"<preguntas>\n{questions}\n</preguntas>",
+                    f"<preguntas>\n{as_data(questions)}\n</preguntas>",
                 }
             ],
             temperature=0.0,
@@ -262,7 +268,7 @@ def build_messages(hits: list[Hit], topic: Topic, count: int) -> list[dict[str, 
         {
             "role": "user",
             "content": f"{tutor.material_block(hits)}\n\n"
-            f"<tema>\n{topic.name}\n</tema>\n\n"
+            f"<tema>\n{as_data(topic.name)}\n</tema>\n\n"
             f"Prepara {count} preguntas sobre este tema: {plan[1]} de dificultad 1, "
             f"{plan[2]} de dificultad 2 y {plan[3]} de dificultad 3.",
         }
@@ -434,7 +440,13 @@ def _generate(
             )
         }
         session.commit()
-        drafts = validate_drafts(result.data, len(hits), count, existing)
+        drafts = validate_drafts(
+            result.data,
+            len(hits),
+            count,
+            existing,
+            tutor.content_text(hits, topic.name),
+        )
         if drafts and settings.quiz_key_check:
             checks, check_result = check_keys(
                 llm, settings.tutor_language, ai.route("questions"), hits, drafts

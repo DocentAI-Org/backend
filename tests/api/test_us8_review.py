@@ -172,27 +172,6 @@ def test_other_teacher_cannot_review_or_flag(
         assert response.status_code == 404, path
 
 
-def test_admin_exports_the_evaluation_set(client, admin, teacher, student) -> None:
-    room, _, exchange = _conversation_with_answer(client, teacher, student)
-    client.put(
-        f"/v1/teacher/courses/{room.course_id}/messages/"
-        f"{exchange['tutor_message']['id']}/flag",
-        headers=teacher.headers,
-        json={"category": "incorrect", "correction": "Hay que dividir entre 2."},
-    )
-
-    items = client.get("/v1/admin/evaluation-set", headers=admin.headers).json()[
-        "items"
-    ]
-
-    item = next(i for i in items if i["course_id"] == room.course_id)
-    assert item["question"] == COVERED_QUESTION
-    assert item["original_answer"] == exchange["tutor_message"]["text"]
-    assert item["correction"] == "Hay que dividir entre 2."
-    assert item["citations"][0]["document_name"] == "ecuaciones.md"
-    assert "Lucas" not in str(item)
-
-
 def test_submissions_filter_by_no_source_and_correction(
     client, llm, teacher, student
 ) -> None:
@@ -218,3 +197,24 @@ def test_submissions_filter_by_no_source_and_correction(
     assert found("has_correction=false") == ([uncovered["id"]], 1)
     assert found("has_correction=true&has_no_source=true") == ([], 0)
     assert found("limit=1")[1] == 2
+
+
+def test_admin_exports_the_evaluation_set(client, admin, teacher, student) -> None:
+    room, _, exchange = _conversation_with_answer(client, teacher, student)
+    client.put(
+        f"/v1/teacher/courses/{room.course_id}/messages/"
+        f"{exchange['tutor_message']['id']}/flag",
+        headers=teacher.headers,
+        json={"category": "incorrect", "correction": "Hay que dividir entre 2."},
+    )
+
+    items = client.get("/v1/admin/evaluation-set", headers=admin.headers).json()[
+        "items"
+    ]
+
+    item = next(i for i in items if i["course_id"] == room.course_id)
+    assert item["question"] == COVERED_QUESTION
+    assert item["original_answer"] == exchange["tutor_message"]["text"]
+    assert item["correction"] == "Hay que dividir entre 2."
+    assert item["citations"][0]["document_name"] == "ecuaciones.md"
+    assert "Lucas" not in str(item)
