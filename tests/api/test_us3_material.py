@@ -2,8 +2,14 @@
 
 from pathlib import Path
 
-from app.models import Document
-from app.services.documents import recover_interrupted
+import pytest
+from sqlalchemy import delete
+from sqlalchemy.exc import IntegrityError
+
+from app.core.config import get_settings
+from app.integrations.storage import StorageError
+from app.models import Course, Document, Profile
+from app.services.documents import recover_interrupted, store_upload
 from app.services.retrieval import retrieve
 from tests.api.test_us2_courses import create_course
 from tests.builders import build_pdf
@@ -290,3 +296,92 @@ def test_parser_crash_is_reported_not_left_processing(
 
     assert document["processing_status"] == "error"
     assert document["error_reason"] == "processing_failed"
+
+
+def test_a_document_whose_file_cannot_be_deleted_is_kept(
+    client, teacher, storage, monkeypatch
+) -> None:
+    course = create_course(client, teacher)
+    document = uploaded_ready_document(client, teacher, course["id"])
+    base = f"/v1/teacher/courses/{course['id']}/documents/{document['id']}"
+
+    def down(_path: str) -> None:
+        raise StorageError("down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "delete", down)
+        response = client.delete(base, headers=teacher.headers)
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "storage_unavailable"
+    kept = client.get(base, headers=teacher.headers).json()
+    assert kept["fragment_count"] == document["fragment_count"]
+    assert client.delete(base, headers=teacher.headers).status_code == 204
+    assert storage.objects == {}
+
+
+def test_an_upload_that_cannot_be_saved_leaves_no_file(
+    client, db, teacher, storage, monkeypatch
+) -> None:
+    course = create_course(client, teacher)
+    store = storage.upload
+
+    def course_goes_meanwhile(path: str, content: bytes, content_type: str) -> None:
+        store(path, content, content_type)
+        db.execute(delete(Course).where(Course.id == course["id"]))
+        db.commit()
+
+    monkeypatch.setattr(storage, "upload", course_goes_meanwhile)
+
+    with pytest.raises(IntegrityError):
+        upload(client, teacher, course["id"], "e.md", MARKDOWN)
+
+    assert storage.objects == {}
+
+
+def test_an_oversized_upload_is_refused_before_its_body_is_read(
+    client, teacher, monkeypatch
+) -> None:
+    course = create_course(client, teacher)
+
+    async def parsed(*_args, **_kwargs):
+        raise AssertionError("The body was parsed.")
+
+    monkeypatch.setattr("starlette.requests.Request.form", parsed)
+    response = client.post(
+        f"/v1/teacher/courses/{course['id']}/documents",
+        headers={
+            **teacher.headers,
+            "Content-Type": "multipart/form-data; boundary=x",
+            "Content-Length": str(21 * 1024 * 1024),
+        },
+        content=b"--x--",
+    )
+
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "file_too_large"
+    assert response.json()["error"]["details"] == {"max_mb": 20}
+
+
+def test_a_file_of_exactly_the_limit_is_accepted(client, teacher, storage) -> None:
+    course = create_course(client, teacher)
+    # Not a PDF inside: only the size matters, and processing ends at once.
+    content = b"a" * (20 * 1024 * 1024)
+
+    assert upload(client, teacher, course["id"], "g.pdf", content).status_code == 202
+
+
+def test_nul_bytes_in_a_file_name_are_stripped(client, db, teacher, storage) -> None:
+    course = create_course(client, teacher)
+
+    document = store_upload(
+        db,
+        storage,
+        get_settings(),
+        db.get(Course, course["id"]),
+        db.get(Profile, teacher.id),
+        "te\x00ma.md",
+        MARKDOWN,
+    )
+
+    assert document.file_name == "tema.md"
