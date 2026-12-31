@@ -134,7 +134,7 @@ def create_assignment(
 @router.patch(
     "/topic-assignments/{assignment_id}",
     response_model=TopicAssignment,
-    responses=error_responses(404, 422),
+    responses=error_responses(404, 409, 422),
     summary="Confirm a suggested assignment, optionally changing its topic",
 )
 def confirm_assignment(

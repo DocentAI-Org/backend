@@ -6,6 +6,7 @@ import uuid
 
 from sqlalchemy import delete, exists, func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError, forbidden, not_found
@@ -27,6 +28,10 @@ def _own_tag(session: Session, user: Profile, tag_id: uuid.UUID) -> CourseTag:
     return tag
 
 
+def _name_taken() -> ApiError:
+    return ApiError(409, "tag_name_taken", "You already have a tag with this name.")
+
+
 def _name_free(
     session: Session, user: Profile, name: str, but: uuid.UUID | None = None
 ):
@@ -36,7 +41,16 @@ def _name_free(
     if but is not None:
         clash = clash.where(CourseTag.id != but)
     if session.scalar(clash) is not None:
-        raise ApiError(409, "tag_name_taken", "You already have a tag with this name.")
+        raise _name_taken()
+
+
+def _flush_unique(session: Session) -> None:
+    """The unique index decides when two requests both found the name free."""
+    try:
+        with session.begin_nested():
+            session.flush()
+    except IntegrityError as exc:
+        raise _name_taken() from exc
 
 
 def _visible(user: Profile):
@@ -82,7 +96,7 @@ def create_tag(
     _name_free(session, user, payload.name)
     tag = CourseTag(user_id=user.id, name=payload.name, color=payload.color)
     session.add(tag)
-    session.flush()
+    _flush_unique(session)
     return _view(session, user, tag)
 
 
@@ -95,7 +109,7 @@ def update_tag(
         tag.name = payload.name
     if payload.color is not None:
         tag.color = payload.color
-    session.flush()
+    _flush_unique(session)
     return _view(session, user, tag)
 
 

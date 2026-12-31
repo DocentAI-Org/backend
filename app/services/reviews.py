@@ -7,7 +7,7 @@ import time
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -190,6 +190,14 @@ def request_review(
     ai = ai_settings.in_effect(session, settings, enrolment.course_id)
     reservation = tutor.reserve_or_raise(session, settings, ai, enrolment, "review")
     session.commit()
+    # A second request waits here for the first one's review instead of asking again.
+    session.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(str(submission.id), 0)))
+    )
+    existing = get_review(session, submission.id)
+    if existing is not None:
+        allowance.release(session, reservation)
+        return review_view(existing), False
     started = time.perf_counter()
     try:
         review = _create(
@@ -213,6 +221,9 @@ def request_review(
             error_code="tutor_unavailable",
         )
         session.commit()
+        existing = get_review(session, submission.id)
+        if existing is not None:
+            return review_view(existing), False
         raise ApiError(
             503,
             "tutor_unavailable",

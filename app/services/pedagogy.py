@@ -5,6 +5,7 @@ import uuid
 from dataclasses import dataclass
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.models import Course, PedagogyCriteria, Profile
@@ -87,10 +88,11 @@ def update_course(
     payload: schemas.CourseCriteriaUpdate,
     teacher: Profile,
 ) -> schemas.CourseCriteria:
+    session.execute(
+        insert(PedagogyCriteria).values(course_id=course.id).on_conflict_do_nothing()
+    )
     own = _course_row(session, course.id)
-    if own is None:
-        own = PedagogyCriteria(course_id=course.id)
-        session.add(own)
+    assert own is not None  # inserted above, or already there
     for group in GROUPS:
         value = getattr(payload, group)
         setattr(own, group, value.model_dump() if value else None)

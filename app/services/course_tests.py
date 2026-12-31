@@ -9,6 +9,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -347,6 +348,10 @@ def student_phases(
     ]
 
 
+def _already_done() -> ApiError:
+    return ApiError(409, "test_already_done", "This test has already been taken.")
+
+
 def _not_open() -> ApiError:
     return ApiError(409, "test_not_open", "This test is not open.")
 
@@ -387,7 +392,7 @@ def submit(
 ) -> schemas.TestSubmitted:
     consent.require(session, settings, enrolment.student_id)
     if _attempt(session, enrolment, phase) is not None:
-        raise ApiError(409, "test_already_done", "This test has already been taken.")
+        raise _already_done()
     if _status(session, enrolment.course_id, phase) != "open":
         raise _not_open()
     questions = {q.id: q for q in _questions(session, enrolment.course_id)}
@@ -403,7 +408,11 @@ def submit(
         course_id=enrolment.course_id, student_id=enrolment.student_id, phase=phase
     )
     session.add(attempt)
-    session.flush()
+    try:
+        with session.begin_nested():
+            session.flush()
+    except IntegrityError as exc:
+        raise _already_done() from exc
     session.add_all(
         TestAnswer(
             attempt_id=attempt.id,

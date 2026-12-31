@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import Select, exists, func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError, not_found
@@ -196,12 +197,25 @@ def upsert_flag(
     assert target is not None
     flag = target.flag
     if flag is None:
-        flag = TeacherFlag(
-            course_id=course.id,
-            message_id=message.id if message else None,
-            submission_id=submission.id if submission else None,
+        session.execute(
+            insert(TeacherFlag)
+            .values(
+                course_id=course.id,
+                message_id=message.id if message else None,
+                submission_id=submission.id if submission else None,
+                category=payload.category,
+                correction=payload.correction,
+                author_id=teacher.id,
+            )
+            .on_conflict_do_nothing()
         )
-        session.add(flag)
+        flag = session.scalars(
+            select(TeacherFlag).where(
+                TeacherFlag.message_id == message.id
+                if message
+                else TeacherFlag.submission_id == target.id
+            )
+        ).one()
     flag.category = payload.category
     flag.correction = payload.correction
     flag.author_id = teacher.id

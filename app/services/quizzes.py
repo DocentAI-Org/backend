@@ -285,6 +285,16 @@ def _add_item(session: Session, quiz: Quiz, question: QuizQuestion) -> None:
     session.expire(quiz, ["items"])
 
 
+def _lock(session: Session, quiz: Quiz) -> None:
+    """One change at a time to a quiz, on its state once the others have finished."""
+    session.scalars(
+        select(Quiz)
+        .where(Quiz.id == quiz.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).one()
+
+
 def _complete(quiz: Quiz) -> None:
     quiz.status = "completed"
     quiz.completed_at = datetime.now(UTC)
@@ -392,6 +402,7 @@ def answer(
     payload: schemas.QuizAnswer,
 ) -> schemas.AnswerResult:
     consent.require(session, settings, enrolment.student_id)
+    _lock(session, quiz)
     if quiz.status == "completed":
         raise ApiError(409, "quiz_completed", "This quiz is already completed.")
     item = _current(quiz)

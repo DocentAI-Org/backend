@@ -1,6 +1,7 @@
 """Course topics and their assignment to material (T9)."""
 
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, func, select
@@ -57,12 +58,16 @@ def topic_view(session: Session, course: Course, topic: Topic) -> schemas.Topic:
     )
 
 
-def _flush_unique(session: Session) -> None:
+def _already_assigned() -> ApiError:
+    return ApiError(409, "conflict", "This material is already assigned to the topic.")
+
+
+def _flush_unique(session: Session, taken: Callable[[], ApiError]) -> None:
     try:
         with session.begin_nested():
             session.flush()
     except IntegrityError as exc:
-        raise _name_taken() from exc
+        raise taken() from exc
 
 
 def create_topic(session: Session, course: Course, name: str) -> Topic:
@@ -76,14 +81,14 @@ def create_topic(session: Session, course: Course, name: str) -> Topic:
     ) + 1
     topic = Topic(course_id=course.id, name=name.strip(), position=position)
     session.add(topic)
-    _flush_unique(session)
+    _flush_unique(session, _name_taken)
     session.refresh(topic)
     return topic
 
 
 def rename_topic(session: Session, topic: Topic, name: str) -> Topic:
     topic.name = name.strip()
-    _flush_unique(session)
+    _flush_unique(session, _name_taken)
     return topic
 
 
@@ -171,13 +176,7 @@ def create_assignment(
         confirmed_at=datetime.now(UTC),
     )
     session.add(assignment)
-    try:
-        with session.begin_nested():
-            session.flush()
-    except IntegrityError as exc:
-        raise ApiError(
-            409, "conflict", "This material is already assigned to the topic."
-        ) from exc
+    _flush_unique(session, _already_assigned)
     session.refresh(assignment)
     return _assignment_view(assignment)
 
@@ -194,7 +193,7 @@ def confirm_assignment(
     assignment.status = "confirmed"
     assignment.confirmed_by = teacher_id
     assignment.confirmed_at = datetime.now(UTC)
-    session.flush()
+    _flush_unique(session, _already_assigned)
     session.expire(assignment, ["topic"])
     return _assignment_view(assignment)
 
