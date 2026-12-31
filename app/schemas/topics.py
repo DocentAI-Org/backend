@@ -31,7 +31,7 @@ class Topic(BaseModel):
 class TopicAssignmentCreate(BaseModel):
     topic_id: uuid.UUID
     document_id: uuid.UUID
-    section: str | None = Field(
+    section: CleanText | None = Field(
         default=None, description="Section of the document; omit for the whole one."
     )
 
