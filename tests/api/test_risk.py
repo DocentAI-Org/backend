@@ -1,7 +1,11 @@
 """US2–US3 (spec 004) — at-risk students, why they are flagged, and the criteria."""
 
+import uuid
 from datetime import datetime
 
+from sqlalchemy import update
+
+from app.models import QuizItem, TestAttempt
 from tests.api.activity import (
     ago,
     course_with,
@@ -10,6 +14,8 @@ from tests.api.activity import (
     messages,
     risk_of,
 )
+from tests.api.test_progress import quiz
+from tests.api.test_us6_topics import create_topic
 
 
 def at_risk(client, teacher, course_id: str) -> dict[str, list[dict]]:
@@ -179,3 +185,43 @@ def test_the_teacher_reads_the_criteria(client, teacher, student) -> None:
         client.get("/v1/teacher/risk-criteria", headers=student.headers).status_code
         == 403
     )
+
+
+def test_quizzes_and_tests_count_as_activity(
+    client, db, teacher, student, other_student
+) -> None:
+    course = course_with(
+        client, db, teacher, student, other_student, joined_days_ago=30
+    )
+    topic = create_topic(client, teacher, course["id"], "Paréntesis").json()
+    quiz(db, course["id"], student, topic, [True], days_ago=2)
+    db.add(
+        TestAttempt(
+            course_id=uuid.UUID(course["id"]),
+            student_id=other_student.id,
+            phase="pre",
+            submitted_at=ago(3),
+        )
+    )
+    db.commit()
+
+    assert at_risk(client, teacher, course["id"]) == {}
+    for user, days in ((student, 2), (other_student, 3)):
+        last = risk_of(client, teacher, course["id"], user).json()["last_activity_at"]
+        assert abs((datetime.fromisoformat(last) - ago(days)).total_seconds()) < 3600
+
+
+def test_an_unanswered_quiz_is_not_activity(client, db, teacher, student) -> None:
+    course = course_with(client, db, teacher, student, joined_days_ago=30)
+    topic = create_topic(client, teacher, course["id"], "Paréntesis").json()
+    quiz(db, course["id"], student, topic, [True], days_ago=2)
+    db.execute(
+        update(QuizItem)
+        .where(QuizItem.topic_id == topic["id"])
+        .values(choice=None, correct=None, answered_at=None)
+    )
+    db.commit()
+
+    [reason] = at_risk(client, teacher, course["id"])[student.display_name]
+
+    assert reason["never_active"] is True
