@@ -38,6 +38,8 @@ def create_app() -> FastAPI:
         description="DocentAI API v1. Errors use one schema with a stable `code`.",
         lifespan=lifespan,
     )
+    # First: the middleware added later wraps it, so its answers have CORS headers.
+    register_error_handlers(app)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origin_list,
@@ -45,7 +47,6 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    register_error_handlers(app)
 
     v1 = APIRouter(prefix="/v1")
     v1.include_router(health.router)
