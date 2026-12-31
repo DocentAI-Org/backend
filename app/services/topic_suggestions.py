@@ -54,6 +54,8 @@ def _refresh(
 ) -> None:
     try:
         suggestions = _suggestions(session, llm, course_id, document_ids)
+        if suggestions is not None:
+            _replace(session, course_id, *suggestions)
     except LLMError:
         # Kept as they were; the next document or topic change recomputes them.
         logger.warning("Topic suggestions skipped for course %s", course_id)
@@ -61,18 +63,50 @@ def _refresh(
     except Exception:
         # Suggestions are a help: the material and topics are saved either way.
         logger.exception("Topic suggestions failed for course %s", course_id)
-        return
-    if suggestions is None:
-        return
-    targets, rows = suggestions
+
+
+def _replace(
+    session: Session,
+    course_id: uuid.UUID,
+    targets: list[uuid.UUID],
+    rows: list[TopicAssignment],
+) -> None:
+    """Stores the new suggestions, without those that the teacher's changes made stale
+    while the embeddings were computed."""
     session.execute(
         delete(TopicAssignment).where(
             TopicAssignment.document_id.in_(targets),
             TopicAssignment.status == "suggested",
         )
     )
-    session.add_all(rows)
+    whole, sections = _confirmed(session, targets)
+    topics = set(session.scalars(select(Topic.id).where(Topic.course_id == course_id)))
+    documents = set(
+        session.scalars(select(Document.id).where(Document.id.in_(targets)))
+    )
+    session.add_all(
+        row
+        for row in rows
+        if row.topic_id in topics
+        and row.document_id in documents
+        and row.document_id not in whole
+        and (row.document_id, row.section) not in sections
+    )
     session.commit()
+
+
+def _confirmed(
+    session: Session, document_ids: list[uuid.UUID]
+) -> tuple[set[uuid.UUID], set[tuple[uuid.UUID, str | None]]]:
+    """The documents confirmed as a whole, and the confirmed sections of the others."""
+    confirmed = session.execute(
+        select(TopicAssignment.document_id, TopicAssignment.section).where(
+            TopicAssignment.document_id.in_(document_ids),
+            TopicAssignment.status == "confirmed",
+        )
+    ).all()
+    whole = {document for document, section in confirmed if section is None}
+    return whole, {(document, section) for document, section in confirmed if section}
 
 
 def _suggestions(
@@ -93,14 +127,7 @@ def _suggestions(
     if not targets or not topics:
         return None
 
-    confirmed = session.execute(
-        select(TopicAssignment.document_id, TopicAssignment.section).where(
-            TopicAssignment.document_id.in_(targets),
-            TopicAssignment.status == "confirmed",
-        )
-    ).all()
-    whole = {document for document, section in confirmed if section is None}
-    sections = {(document, section) for document, section in confirmed if section}
+    whole, sections = _confirmed(session, targets)
     open_sections = {
         key: vector
         for key, vector in _section_vectors(session, targets).items()

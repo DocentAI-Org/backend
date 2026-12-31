@@ -185,3 +185,58 @@ def test_a_topic_is_saved_when_the_embeddings_fail(client, teacher, llm) -> None
 
     assert response.status_code == 201
     assert _suggested(client, teacher, course["id"]) == {}
+
+
+def test_a_section_confirmed_meanwhile_gets_no_suggestion(
+    client, teacher, llm, monkeypatch
+) -> None:
+    course = create_course(client, teacher)
+    base = f"/v1/teacher/courses/{course['id']}"
+    chosen = create_topic(client, teacher, course["id"], "Numeros").json()
+    document = _document(client, teacher, course["id"])
+    embed = llm.embed
+
+    def confirm_and_embed(texts):
+        monkeypatch.setattr(llm, "embed", embed)
+        response = client.post(
+            f"{base}/topic-assignments",
+            headers=teacher.headers,
+            json={
+                "topic_id": chosen["id"],
+                "document_id": document["id"],
+                "section": "Fracciones",
+            },
+        )
+        assert response.status_code == 201, response.text
+        return embed(texts)
+
+    monkeypatch.setattr(llm, "embed", confirm_and_embed)
+    create_topic(client, teacher, course["id"], "Fracciones")
+
+    rows = client.get(f"{base}/topic-assignments", headers=teacher.headers).json()
+    assert [
+        (row["topic_id"], row["status"])
+        for row in rows
+        if row["section"] == "Fracciones"
+    ] == [(chosen["id"], "confirmed")]
+
+
+def test_a_topic_deleted_meanwhile_is_not_suggested(
+    client, teacher, llm, monkeypatch
+) -> None:
+    course = create_course(client, teacher)
+    base = f"/v1/teacher/courses/{course['id']}"
+    gone = create_topic(client, teacher, course["id"], "Fracciones").json()
+    _document(client, teacher, course["id"])
+    embed = llm.embed
+
+    def delete_and_embed(texts):
+        monkeypatch.setattr(llm, "embed", embed)
+        client.delete(f"{base}/topics/{gone['id']}", headers=teacher.headers)
+        return embed(texts)
+
+    monkeypatch.setattr(llm, "embed", delete_and_embed)
+    response = create_topic(client, teacher, course["id"], "Decimales")
+
+    assert response.status_code == 201
+    assert _suggested(client, teacher, course["id"]) == {"Decimales": "Decimales"}
