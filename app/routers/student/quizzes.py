@@ -58,7 +58,9 @@ def list_quizzes(
     course_id: uuid.UUID, student: StudentUser, session: DbSession, page: Pagination
 ) -> Page[Quiz]:
     enrolment = courses.get_active_enrolment(session, course_id, student)
-    items, total = quizzes.list_quizzes(session, enrolment, page.limit, page.offset)
+    items, total = quizzes.list_quizzes(
+        session, get_settings(), enrolment, page.limit, page.offset
+    )
     return Page[Quiz](items=items, total=total, limit=page.limit, offset=page.offset)
 
 
@@ -69,7 +71,8 @@ def read_quiz(
     course_id: uuid.UUID, quiz_id: uuid.UUID, student: StudentUser, session: DbSession
 ) -> QuizDetail:
     enrolment = courses.get_active_enrolment(session, course_id, student)
-    return quizzes.quiz_detail(quizzes.get_quiz(session, enrolment, quiz_id))
+    quiz = quizzes.get_quiz(session, enrolment, quiz_id)
+    return quizzes.quiz_detail(quizzes.resume(session, get_settings(), quiz))
 
 
 @router.post(

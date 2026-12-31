@@ -266,6 +266,21 @@ def _pick(
     )
 
 
+def _next_question(
+    session: Session,
+    settings: Settings,
+    quiz: Quiz,
+    criteria: QuizCriteria,
+    target: int,
+) -> QuizQuestion | None:
+    weak = (
+        weakness(_progress(session, settings, quiz))
+        if criteria.adaptive and quiz.topic_id is None
+        else None
+    )
+    return _pick(session, quiz, target, weak)
+
+
 def _add_item(session: Session, quiz: Quiz, question: QuizQuestion) -> None:
     session.add(
         QuizItem(
@@ -369,6 +384,44 @@ def quiz_topics(session: Session, enrolment: Enrolment) -> list[schemas.QuizTopi
     ]
 
 
+def _question_deleted(quiz: Quiz) -> bool:
+    current = _current(quiz)
+    return current is not None and current.question_id is None
+
+
+def resume(session: Session, settings: Settings, quiz: Quiz) -> Quiz:
+    """A quiz whose current question was deleted, with its topic, goes on with another
+    one, or ends with what was answered."""
+    if not _question_deleted(quiz):
+        return quiz
+    _lock(session, quiz)
+    if not _question_deleted(quiz):
+        return quiz
+    session.delete(_current(quiz))
+    session.flush()
+    session.expire(quiz, ["items"])
+    # A quiz on a deleted topic keeps only its name: other topics' questions are not
+    # what the student chose.
+    topic_deleted = quiz.topic_id is None and quiz.topic_name is not None
+    question = (
+        None
+        if topic_deleted
+        else _next_question(
+            session, settings, quiz, _criteria(session, quiz.course_id), quiz.level
+        )
+    )
+    if question is None:
+        quiz.question_count = len(quiz.items) or quiz.question_count
+        _complete(quiz)
+    else:
+        if question.difficulty != quiz.level:
+            quiz.level, quiz.streak = question.difficulty, 0
+        _add_item(session, quiz, question)
+    session.flush()
+    session.refresh(quiz)
+    return quiz
+
+
 def get_quiz(session: Session, enrolment: Enrolment, quiz_id: uuid.UUID) -> Quiz:
     quiz = session.get(Quiz, quiz_id)
     if (
@@ -381,7 +434,7 @@ def get_quiz(session: Session, enrolment: Enrolment, quiz_id: uuid.UUID) -> Quiz
 
 
 def list_quizzes(
-    session: Session, enrolment: Enrolment, limit: int, offset: int
+    session: Session, settings: Settings, enrolment: Enrolment, limit: int, offset: int
 ) -> tuple[list[schemas.Quiz], int]:
     query = select(Quiz).where(
         Quiz.course_id == enrolment.course_id,
@@ -391,7 +444,7 @@ def list_quizzes(
     rows = session.scalars(
         query.order_by(Quiz.started_at.desc(), Quiz.id).limit(limit).offset(offset)
     ).all()
-    return [quiz_view(q) for q in rows], total
+    return [quiz_view(resume(session, settings, q)) for q in rows], total
 
 
 def answer(
@@ -421,12 +474,7 @@ def answer(
     else:
         criteria = _criteria(session, quiz.course_id)
         target = adapt(quiz.level, quiz.streak, correct, criteria.streak)
-        weak = (
-            weakness(_progress(session, settings, quiz))
-            if criteria.adaptive and quiz.topic_id is None
-            else None
-        )
-        question = _pick(session, quiz, target.level, weak)
+        question = _next_question(session, settings, quiz, criteria, target.level)
         if question is None:
             # Questions were rejected meanwhile: the quiz ends with what was answered.
             quiz.question_count = item.position

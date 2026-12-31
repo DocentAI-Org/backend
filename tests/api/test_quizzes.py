@@ -384,3 +384,88 @@ def test_quizzes_need_consent_and_are_private(
         f"{quizzes_path(room.course_id)}/{quiz['id']}", headers=student.headers
     )
     assert own.status_code == 200
+
+
+def drop_topic(client, teacher, course_id: str, topic_id: str) -> None:
+    """Deletes the topic and, with it, its questions."""
+    response = client.delete(
+        f"/v1/teacher/courses/{course_id}/topics/{topic_id}", headers=teacher.headers
+    )
+    assert response.status_code == 204, response.text
+
+
+def more_questions(client, llm, teacher, course_id, name, document_id, drafts) -> dict:
+    """Another topic with material and approved questions."""
+    topic = create_topic(client, teacher, course_id, name).json()
+    client.post(
+        f"/v1/teacher/courses/{course_id}/topic-assignments",
+        headers=teacher.headers,
+        json={"topic_id": topic["id"], "document_id": document_id},
+    )
+    llm.reply = {"questions": drafts}
+    made = generate(client, teacher, course_id, topic["id"]).json()["questions"]
+    for question in made:
+        edit(client, teacher, course_id, question["id"], status="approved")
+    return topic
+
+
+def read_quiz(client, student, course_id: str, quiz_id: str) -> dict:
+    response = client.get(
+        f"{quizzes_path(course_id)}/{quiz_id}", headers=student.headers
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_a_quiz_goes_on_when_its_current_question_is_deleted(
+    client, llm, teacher, student
+) -> None:
+    room, topic, _ = quiz_room(
+        client, llm, teacher, student, {"questions": [draft("Media", difficulty=2)]}
+    )
+    more_questions(
+        client,
+        llm,
+        teacher,
+        room.course_id,
+        "Transponer",
+        room.document["id"],
+        [draft("Fácil", difficulty=1)],
+    )
+    quiz = start(client, student, room.course_id).json()
+    assert quiz["current"]["statement"] == "Media"
+    drop_topic(client, teacher, room.course_id, topic["id"])
+
+    after = read_quiz(client, student, room.course_id, quiz["id"])
+
+    assert after["status"] == "in_progress"
+    assert (after["current"]["statement"], after["current"]["position"]) == ("Fácil", 1)
+    assert after["level"] == 1
+    done = answer(client, student, room.course_id, after, RIGHT).json()["quiz"]
+    assert (done["status"], done["question_count"]) == ("completed", 1)
+
+
+def test_a_quiz_ends_when_its_topic_is_deleted(client, llm, teacher, student) -> None:
+    room, topic, _ = quiz_room(client, llm, teacher, student)
+    more_questions(
+        client,
+        llm,
+        teacher,
+        room.course_id,
+        "Transponer",
+        room.document["id"],
+        [draft("De otro tema")],
+    )
+    quiz = start(client, student, room.course_id, topic["id"]).json()
+    unanswered = start(client, student, room.course_id, topic["id"]).json()
+    answer(client, student, room.course_id, quiz, RIGHT)
+    drop_topic(client, teacher, room.course_id, topic["id"])
+
+    listed = client.get(quizzes_path(room.course_id), headers=student.headers).json()
+
+    found = {q["id"]: q for q in listed["items"]}
+    ended = found[quiz["id"]]
+    assert (ended["status"], ended["question_count"]) == ("completed", 1)
+    assert (ended["summary"]["score"], ended["summary"]["total"]) == (1, 1)
+    assert found[unanswered["id"]]["status"] == "completed"
+    assert found[unanswered["id"]]["summary"]["total"] == 0
