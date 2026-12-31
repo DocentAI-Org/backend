@@ -18,7 +18,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import ApiError, not_found
 from app.core.search import matches
 from app.llm.client import ChatResult, LLMClient, LLMError
-from app.llm.prompts import load_labels, load_prompt
+from app.llm.prompts import as_data, load_labels, load_prompt
 from app.models import (
     Citation,
     Enrolment,
@@ -208,11 +208,11 @@ def build_feedback_messages(
 ) -> list[dict[str, str]]:
     """Only course material, topic names, the taxonomy and the exercise (FR-007)."""
     topic_list = "\n".join(
-        f'<tema id="T{i}">{topic.name}</tema>'
+        f'<tema id="T{i}">{as_data(topic.name)}</tema>'
         for i, topic in enumerate(topics, start=1)
     )
     type_list = "\n".join(
-        f'<tipo codigo="{t.code}">{t.label_es}: {t.description_es}</tipo>'
+        f'<tipo codigo="{t.code}">{as_data(f"{t.label_es}: {t.description_es}")}</tipo>'
         for t in error_types
     )
     return [
@@ -221,8 +221,8 @@ def build_feedback_messages(
             "content": f"{tutor.material_block(hits, topic_refs)}\n\n"
             f"<temas>\n{topic_list}\n</temas>\n\n"
             f"<tipos_de_error>\n{type_list}\n</tipos_de_error>\n\n"
-            f"<enunciado>\n{problem_statement}\n</enunciado>\n\n"
-            f"<respuesta>\n{worked_answer}\n</respuesta>",
+            f"<enunciado>\n{as_data(problem_statement)}\n</enunciado>\n\n"
+            f"<respuesta>\n{as_data(worked_answer)}\n</respuesta>",
         }
     ]
 

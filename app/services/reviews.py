@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.errors import ApiError, not_found
 from app.llm.client import ChatResult, LLMClient, LLMError
-from app.llm.prompts import load_labels, load_prompt
+from app.llm.prompts import as_data, load_labels, load_prompt
 from app.models import (
     Citation,
     Enrolment,
@@ -131,14 +131,14 @@ def build_review_messages(
 ) -> list[dict[str, str]]:
     """Only course material, the pattern and the exercise; no personal data."""
     topic = f"\nTema: {topic_name}" if topic_name else ""
+    error = f"{error_type.label_es}: {error_type.description_es}{topic}"
     return [
         {
             "role": "user",
             "content": f"{tutor.material_block(hits)}\n\n"
-            f"<error>\n{error_type.label_es}: {error_type.description_es}{topic}\n"
-            f"</error>\n\n"
-            f"<enunciado>\n{submission.problem_statement}\n</enunciado>\n\n"
-            f"<respuesta>\n{submission.worked_answer}\n</respuesta>",
+            f"<error>\n{as_data(error)}\n</error>\n\n"
+            f"<enunciado>\n{as_data(submission.problem_statement)}\n</enunciado>\n\n"
+            f"<respuesta>\n{as_data(submission.worked_answer)}\n</respuesta>",
         }
     ]
 

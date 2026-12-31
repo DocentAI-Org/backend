@@ -17,7 +17,7 @@ from app.core.errors import ApiError, not_found
 from app.core.search import matches
 from app.core.types import KeyCheck
 from app.llm.client import ChatResult, LLMClient, LLMError
-from app.llm.prompts import load_labels, load_prompt
+from app.llm.prompts import as_data, load_labels, load_prompt
 from app.models import (
     Citation,
     Course,
@@ -196,7 +196,7 @@ def check_keys(
                 {
                     "role": "user",
                     "content": f"{tutor.material_block(hits)}\n\n"
-                    f"<preguntas>\n{questions}\n</preguntas>",
+                    f"<preguntas>\n{as_data(questions)}\n</preguntas>",
                 }
             ],
             temperature=0.0,
@@ -268,7 +268,7 @@ def build_messages(hits: list[Hit], topic: Topic, count: int) -> list[dict[str, 
         {
             "role": "user",
             "content": f"{tutor.material_block(hits)}\n\n"
-            f"<tema>\n{topic.name}\n</tema>\n\n"
+            f"<tema>\n{as_data(topic.name)}\n</tema>\n\n"
             f"Prepara {count} preguntas sobre este tema: {plan[1]} de dificultad 1, "
             f"{plan[2]} de dificultad 2 y {plan[3]} de dificultad 3.",
         }
