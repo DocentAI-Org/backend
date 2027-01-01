@@ -1,4 +1,4 @@
-# The backend image (spec 027): run locally with `docker run` and on Railway. Every
+# The backend image (spec 027): run with `docker run` on any host. Every
 # setting comes from the environment; nothing secret is copied in (.dockerignore).
 FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 
@@ -25,9 +25,9 @@ COPY pyproject.toml BUILD_COMMIT* ./
 RUN useradd --system --no-create-home docentai
 USER docentai
 
-# Railway sets PORT; uvicorn reads WEB_CONCURRENCY for its workers. No access log:
+# The host may set PORT; uvicorn reads WEB_CONCURRENCY for its workers. No access log:
 # request paths carry ids, and client addresses are personal data (AGENTS.md VI).
-# Forwarded headers only give redirects Railway's https scheme; the app never reads the
+# Forwarded headers only give redirects the proxy's https scheme; the app never reads the
 # client's address.
 EXPOSE 8000
 CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --no-access-log --proxy-headers --forwarded-allow-ips '*'"]

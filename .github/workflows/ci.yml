@@ -22,7 +22,7 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run pyright
       - run: uv run python scripts/export_openapi.py --check
-      # The image Railway runs (spec 027): it refuses local secrets outside development,
+      # The backend image (spec 027): it refuses local secrets outside development,
       # holds no .env, and answers health on the PORT it is given with its commit.
       - name: Build the image
         run: docker build -t docentai-backend .
@@ -58,14 +58,3 @@ jobs:
       # Postgres + pgvector with every migration applied; the tests need nothing else.
       - run: supabase db start
       - run: uv run pytest --cov
-
-  # After the checks pass on a push: develop deploys staging, main production (spec 027).
-  deploy:
-    needs: checks
-    if: >-
-      github.event_name == 'push' &&
-      (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
-    uses: ./.github/workflows/deploy.yml
-    with:
-      environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
-    secrets: inherit
