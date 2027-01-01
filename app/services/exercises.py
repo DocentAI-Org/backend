@@ -5,7 +5,6 @@ topics, and mistakes go to the student's learning record."""
 import logging
 import re
 import time
-import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
@@ -43,34 +42,13 @@ from app.services import (
     tutor,
 )
 from app.services.ai_settings import InEffect
+from app.services.fragment_refs import without_fragment_refs
 from app.services.retrieval import Hit, retrieve
 
 logger = logging.getLogger(__name__)
 
 GRADED_VERDICTS = {"correct", "partially_correct", "incorrect"}
 _TOPIC_REF = re.compile(r"T([0-9]{1,3})", re.IGNORECASE)
-# Small models write "F1" in the text despite the prompt; students only see citations.
-# Only explicit references: a bare "F1" may be a force, a generation, a cell or a key.
-_REFS = r"F[0-9]{1,3}(?:\s*(?:,|y|e)\s*F[0-9]{1,3})*\b(?!:\w|\s*[=+*/])"
-_FRAGMENTS = r"(?:(?:el|los)\s+)?(?:fragmentos?\s+)?"
-_REF_CLEANUP = [
-    (
-        re.compile(
-            r"(?:^|\s+|(?<=[^\w\s\\]))"
-            rf"[(\[]\s*(?:(?i:ver|véase|según)\s+)?{_FRAGMENTS}{_REFS}\s*[)\]]"
-        ),
-        "",
-    ),
-    (re.compile(rf"\s*[;,]?\s*\b(?i:ver|véase)\s+{_FRAGMENTS}{_REFS}"), ""),
-    (re.compile(rf"\b((?:[Ee]|[Dd]e|[Aa])l)\s+fragmento\s+{_REFS}"), r"\1 material"),
-    (re.compile(rf"\b([Ff]ragmentos?)\s+{_REFS}"), r"\1 del material"),
-    (
-        re.compile(rf"\b((?i:según|como (?:dice|indica|explica|muestra)))\s+{_REFS}"),
-        r"\1 el material",
-    ),
-]
-# "F1" as material and formulas write it: F1, F_1, F_{1}, F₁ (once normalised).
-_NAME = re.compile(r"(?<![^\W_])F_?\{?([0-9]{1,3})(?![0-9])")
 LOCATION_CHARS = 300
 
 
@@ -125,27 +103,6 @@ def validate_feedback(
     else:
         feedback.unclassified = True
     return feedback
-
-
-def _names(text: str) -> set[str]:
-    return set(_NAME.findall(unicodedata.normalize("NFKC", text)))
-
-
-def without_fragment_refs(text: str, content: str = "") -> str:
-    """The text without references to fragments. An "F1" that the content given to the
-    model names, or that the text also uses on its own, is not one."""
-    rest = text
-    for pattern, _ in _REF_CLEANUP:
-        rest = pattern.sub("", rest)
-    own = _names(content) | _names(rest)
-    for pattern, replacement in _REF_CLEANUP:
-        text = pattern.sub(
-            lambda m, new=replacement: (
-                m.group(0) if _names(m.group(0)) & own else m.expand(new)
-            ),
-            text,
-        )
-    return text.strip()
 
 
 def build_feedback_prompt(
@@ -263,7 +220,7 @@ def repeated_mistake(
         count=count,
         window_days=threshold.window_days,
         error_type=entry.error_type,
-        topic_name=entry.topic_name,
+        topic_name=entry.current_topic_name,
     )
 
 
@@ -277,7 +234,7 @@ def submission_view(submission: ExerciseSubmission) -> schemas.StudentSubmission
         verdict=submission.verdict,
         mistake_location=submission.mistake_location,
         error_type=submission.error_type,
-        topic_name=submission.topic_name,
+        topic_name=submission.current_topic_name,
         explanation=submission.explanation,
         explanation_kind=submission.explanation_kind,
         citations=[tutor.citation_view(c) for c in submission.citations],
@@ -305,7 +262,7 @@ def entry_view(entry: LearningRecordEntry) -> schemas.LearningRecordEntry:
         submission_id=entry.submission_id,
         error_type=entry.error_type,
         topic_id=entry.topic_id,
-        topic_name=entry.topic_name,
+        topic_name=entry.current_topic_name,
         topic_deleted=entry.topic_id is None and entry.topic_name is not None,
         created_at=entry.created_at,
     )
@@ -528,6 +485,11 @@ def list_submissions(
     student_name = select(Profile.display_name).where(
         Profile.id == ExerciseSubmission.student_id
     )
+    current_topic = (
+        select(Topic.name)
+        .where(Topic.id == ExerciseSubmission.topic_id)
+        .scalar_subquery()
+    )
     query = select(ExerciseSubmission).where(
         ExerciseSubmission.course_id == course_id,
         matches(
@@ -535,7 +497,7 @@ def list_submissions(
             student_name.scalar_subquery(),
             ExerciseSubmission.problem_statement,
             ExerciseSubmission.worked_answer,
-            ExerciseSubmission.topic_name,
+            func.coalesce(current_topic, ExerciseSubmission.topic_name),
         ),
     )
     if student_id:

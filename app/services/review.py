@@ -78,7 +78,10 @@ def _summary_query(course: Course) -> Select:
         message_count.label("count"),
         _has_no_source().label("no_source"),
         _has_correction().label("corrected"),
-    ).where(Conversation.course_id == course.id)
+    ).where(
+        Conversation.course_id == course.id,
+        exists().where(Message.conversation_id == Conversation.id),
+    )
 
 
 def _summary(row) -> schemas.ConversationSummary:

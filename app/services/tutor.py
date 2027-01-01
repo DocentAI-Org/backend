@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal, cast
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -26,6 +26,7 @@ from app.models import (
 from app.schemas import chat as schemas
 from app.services import adaptation, ai_settings, allowance, consent, interactions
 from app.services.ai_settings import InEffect
+from app.services.fragment_refs import without_fragment_refs
 from app.services.retrieval import Hit, retrieve
 
 logger = logging.getLogger(__name__)
@@ -107,8 +108,9 @@ def cited_fragment_indexes(cited: list, fragment_count: int) -> list[int]:
     return indexes
 
 
-def ground_reply(data: dict, fragment_count: int) -> GroundedReply:
-    """Accepts a model reply only if it cites fragments it was actually given.
+def ground_reply(data: dict, fragment_count: int, content: str = "") -> GroundedReply:
+    """Accepts a model reply only if it cites fragments it was actually given, and hides
+    its references to them (`content` is what the model read).
 
     Anything unexpected in the model output becomes `no_source`, never an error.
     """
@@ -120,7 +122,8 @@ def ground_reply(data: dict, fragment_count: int) -> GroundedReply:
     if not isinstance(text, str) or not text.strip() or not isinstance(cited, list):
         return GroundedReply("no_source", "")
     indexes = cited_fragment_indexes(cited, fragment_count)
-    if not indexes:
+    text = without_fragment_refs(text, content)
+    if not indexes or not text:
         return GroundedReply("no_source", "")
     return GroundedReply(
         cast(ReplyKind, kind),  # checked against REPLY_KINDS above
@@ -473,6 +476,8 @@ def send_message(
         session.add(student_message)
     else:
         student_message = retry_of
+        # Its answer comes after whatever was asked since it failed.
+        student_message.created_at = func.clock_timestamp()
     student_message.status = "sent"
     student_message.counts_toward_limit = reservation.period_start is not None
     conversation.last_message_at = datetime.now(UTC)
@@ -537,10 +542,11 @@ def _ask_model(
         settings, tutor_settings, request_solution, note, ai.instruction("tutor")
     )
     messages = build_messages(history, hits, text)
+    content = content_text(hits, text, *(m.text for m in history))
     route = ai.route("tutor")
     result = llm.chat_json(system, messages, task="tutor", route=route)
     outcome = _ModelReply(
-        ground_reply(result.data, len(hits)),
+        ground_reply(result.data, len(hits), content),
         result.model,
         result.input_tokens,
         result.output_tokens,
@@ -561,7 +567,7 @@ def _ask_model(
     )
     outcome.input_tokens += retry.input_tokens
     outcome.output_tokens += retry.output_tokens
-    second = ground_reply(retry.data, len(hits))
+    second = ground_reply(retry.data, len(hits), content)
     if second.kind == "hint":
         outcome.reply = second
     else:
@@ -716,6 +722,8 @@ def list_conversations(
     query = select(Conversation).where(
         Conversation.course_id == enrolment.course_id,
         Conversation.student_id == enrolment.student_id,
+        # Opened but never written in: the first question was refused or lost.
+        exists().where(Message.conversation_id == Conversation.id),
     )
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = session.scalars(

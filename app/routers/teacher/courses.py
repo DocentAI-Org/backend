@@ -149,3 +149,20 @@ def revoke_student(
     course = courses.get_owned_course(session, course_id, teacher)
     courses.revoke_enrolment(session, course, student_id)
     return Response(status_code=204)
+
+
+@router.post(
+    "/{course_id}/students/{student_id}/restore",
+    status_code=204,
+    responses=error_responses(404),
+    summary="Let a removed student back into the course",
+)
+def restore_student(
+    course_id: uuid.UUID,
+    student_id: uuid.UUID,
+    teacher: TeacherUser,
+    session: DbSession,
+) -> Response:
+    course = courses.get_owned_course(session, course_id, teacher)
+    courses.restore_enrolment(session, course, student_id)
+    return Response(status_code=204)

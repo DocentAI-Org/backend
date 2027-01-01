@@ -27,7 +27,10 @@ def get_topic(session: Session, course: Course, topic_id: uuid.UUID) -> Topic:
 def _assignment_counts(session: Session, course: Course) -> dict[uuid.UUID, int]:
     rows = session.execute(
         select(TopicAssignment.topic_id, func.count(TopicAssignment.id))
-        .where(TopicAssignment.course_id == course.id)
+        .where(
+            TopicAssignment.course_id == course.id,
+            TopicAssignment.status == "confirmed",
+        )
         .group_by(TopicAssignment.topic_id)
     ).all()
     return dict(rows)
@@ -223,10 +226,12 @@ def unassigned_material(
             continue
         sections = session.scalars(
             select(Fragment.section)
-            .where(Fragment.document_id == document.id)
+            .where(Fragment.document_id == document.id, Fragment.excluded.is_(False))
             .group_by(Fragment.section)
             .order_by(func.min(Fragment.position))
         ).all()
+        if not sections:
+            continue  # the teacher excluded every fragment
         pending = [s for s in sections if (document.id, s) not in sections_done]
         result.append(
             schemas.UnassignedDocument(

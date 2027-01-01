@@ -2,7 +2,8 @@
 
 import pytest
 
-from app.services.exercises import validate_feedback, without_fragment_refs
+from app.services.exercises import validate_feedback
+from app.services.fragment_refs import without_fragment_refs
 
 CODES = {"procedural", "conceptual"}
 REPLY = {

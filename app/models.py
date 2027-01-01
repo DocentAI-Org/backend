@@ -285,10 +285,16 @@ class ExerciseSubmission(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.clock_timestamp())
 
     student: Mapped[Profile] = relationship(lazy="joined")
+    topic: Mapped["Topic | None"] = relationship(viewonly=True)
     citations: Mapped[list["Citation"]] = relationship(
         order_by="Citation.position", lazy="selectin"
     )
     flag: Mapped["TeacherFlag | None"] = relationship(lazy="selectin")
+
+    @property
+    def current_topic_name(self) -> str | None:
+        """The topic's name today; the stored one once the topic is deleted."""
+        return self.topic.name if self.topic else self.topic_name
 
 
 class Citation(Base):
@@ -480,6 +486,13 @@ class LearningRecordEntry(Base):
     topic_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("topics.id"))
     topic_name: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.clock_timestamp())
+
+    topic: Mapped["Topic | None"] = relationship(viewonly=True)
+
+    @property
+    def current_topic_name(self) -> str | None:
+        """The topic's name today; the stored one once the topic is deleted."""
+        return self.topic.name if self.topic else self.topic_name
 
 
 class ErrorType(Base):

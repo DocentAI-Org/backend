@@ -1,6 +1,7 @@
 """Courses, class codes and enrolment (T1), plus the ownership checks every
 course-scoped endpoint relies on (AGENTS.md II)."""
 
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Literal
@@ -257,9 +258,22 @@ def revoke_enrolment(session: Session, course: Course, student_id: uuid.UUID) ->
     session.flush()
 
 
+def restore_enrolment(session: Session, course: Course, student_id: uuid.UUID) -> None:
+    """Lets a removed student back in, with everything they did before."""
+    enrolment = get_course_enrolment(session, course, student_id)
+    enrolment.status = "active"
+    session.flush()
+
+
+def _typed_code(text: str) -> str:
+    """A class code as it is stored, however its hyphen, spaces and case are typed."""
+    code = re.sub(r"[^A-Z0-9]", "", text.upper())
+    return f"{code[:3]}-{code[3:]}"
+
+
 def join_course(session: Session, student: Profile, class_code: str) -> Enrolment:
     course = session.scalar(
-        select(Course).where(Course.class_code == class_code.strip().upper())
+        select(Course).where(Course.class_code == _typed_code(class_code))
     )
     if course is None:
         raise ApiError(400, "class_code_invalid", "This class code is not valid.")
