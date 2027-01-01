@@ -1,6 +1,7 @@
 """Text search for list endpoints (specs/016): every word of the query must appear,
 ignoring case and accents, in at least one of the list's fields."""
 
+import unicodedata
 from typing import Annotated
 
 from fastapi import Query
@@ -11,6 +12,12 @@ from app.schemas.common import CleanText
 
 def _folded(value) -> ColumnElement[str]:
     return func.lower(func.extensions.unaccent(func.coalesce(value, "")))
+
+
+def name_order(name: str) -> str:
+    """Sort key for people's names: "Álvaro" goes with the A, not after the Z."""
+    letters = unicodedata.normalize("NFKD", name)
+    return "".join(c for c in letters if not unicodedata.combining(c)).casefold()
 
 
 def words(q: str | None) -> list[str]:

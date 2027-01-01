@@ -7,7 +7,7 @@ import time
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -25,6 +25,7 @@ from app.models import (
 from app.schemas import exercises as schemas
 from app.services import ai_settings, allowance, exercises, interactions, tutor
 from app.services.ai_settings import InEffect
+from app.services.fragment_refs import without_fragment_refs
 from app.services.retrieval import Hit, retrieve
 
 logger = logging.getLogger(__name__)
@@ -97,12 +98,10 @@ def validate_review(
     if example and copies(example, own):
         example = None
     return Review(
-        explanation=exercises.without_fragment_refs(explanation, content),
+        explanation=without_fragment_refs(explanation, content),
         cited_indexes=indexes,
         practice=statements,
-        worked_example=exercises.without_fragment_refs(example, content)
-        if example
-        else None,
+        worked_example=without_fragment_refs(example, content) if example else None,
     )
 
 
@@ -164,6 +163,13 @@ def get_review(session: Session, submission_id: uuid.UUID) -> MistakeReview | No
     )
 
 
+def _final_review(session: Session, submission_id: uuid.UUID) -> MistakeReview | None:
+    """A review without a source is not final: asking again, perhaps with new material,
+    makes another that replaces it."""
+    review = get_review(session, submission_id)
+    return review if review and review.kind == "answer" else None
+
+
 def read_review(session: Session, submission_id: uuid.UUID) -> schemas.MistakeReview:
     review = get_review(session, submission_id)
     if review is None:
@@ -179,7 +185,7 @@ def request_review(
     submission: ExerciseSubmission,
 ) -> tuple[schemas.MistakeReview, bool]:
     """The review and whether it is new; an existing one costs nothing (US2 AS2)."""
-    existing = get_review(session, submission.id)
+    existing = _final_review(session, submission.id)
     if existing is not None:
         return review_view(existing), False
     repeated = exercises.repeated_mistake(session, settings, submission)
@@ -195,7 +201,7 @@ def request_review(
     session.commit()
     # Another request may have got the review meanwhile. Two that are still waiting for
     # the model both ask it: no lock is held then, and the first to finish is kept.
-    existing = get_review(session, submission.id)
+    existing = _final_review(session, submission.id)
     if existing is not None:
         allowance.release(session, reservation)
         return review_view(existing), False
@@ -227,7 +233,7 @@ def request_review(
         session.commit()
         if isinstance(exc, ApiError):
             raise
-        existing = get_review(session, submission.id)
+        existing = _final_review(session, submission.id)
         if existing is not None:
             return review_view(existing), False
         raise ApiError(
@@ -282,6 +288,12 @@ def _create(
         )
     tutor.ensure_still_allowed(session, settings, enrolment)
 
+    session.execute(
+        delete(MistakeReview).where(
+            MistakeReview.submission_id == submission.id,
+            MistakeReview.kind == "no_source",
+        )
+    )
     row = MistakeReview(
         submission_id=submission.id,
         course_id=submission.course_id,

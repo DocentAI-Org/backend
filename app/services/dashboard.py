@@ -8,6 +8,7 @@ from typing import cast
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.search import name_order
 from app.models import (
     Conversation,
     Course,
@@ -236,7 +237,7 @@ def errors(
         )
         for student_id, counter in by_student.items()
     ]
-    students.sort(key=lambda s: (-s.errors, s.display_name))
+    students.sort(key=lambda s: (-s.errors, name_order(s.display_name)))
     return topics, students
 
 
@@ -263,7 +264,7 @@ def course_dashboard(
             last_activity_at=last.get(e.student_id),
             reasons=reasons[e.student_id],
         )
-        for e in sorted(enrolments, key=lambda e: e.student.display_name)
+        for e in sorted(enrolments, key=lambda e: name_order(e.student.display_name))
         if reasons[e.student_id]
     ]
     return TeacherDashboard(

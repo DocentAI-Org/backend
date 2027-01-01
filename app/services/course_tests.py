@@ -8,13 +8,14 @@ import uuid
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.errors import ApiError, not_found
+from app.core.search import name_order
 from app.core.types import Phase, PhaseStatus
 from app.models import (
     Course,
@@ -61,10 +62,19 @@ def _locked(session: Session, course_id: uuid.UUID) -> bool:
     return session.scalar(select(opened.exists())) or False
 
 
+def _by_active_student(course_id: uuid.UUID) -> ColumnElement[bool]:
+    """Results leave out the students removed from the course, as the dashboard does."""
+    return TestAttempt.student_id.in_(
+        select(Enrolment.student_id).where(
+            Enrolment.course_id == course_id, Enrolment.status == "active"
+        )
+    )
+
+
 def _submitted(session: Session, course_id: uuid.UUID) -> dict[str, int]:
     rows = session.execute(
         select(TestAttempt.phase, func.count())
-        .where(TestAttempt.course_id == course_id)
+        .where(TestAttempt.course_id == course_id, _by_active_student(course_id))
         .group_by(TestAttempt.phase)
     ).all()
     return dict(rows)
@@ -260,7 +270,9 @@ def _score(
 def results(session: Session, course: Course) -> schemas.TestResults:
     questions = {q.id: q for q in _questions(session, course.id)}
     attempts = session.scalars(
-        select(TestAttempt).where(TestAttempt.course_id == course.id)
+        select(TestAttempt).where(
+            TestAttempt.course_id == course.id, _by_active_student(course.id)
+        )
     ).all()
     by_student: dict[uuid.UUID, dict[str, schemas.PhaseScore]] = defaultdict(dict)
     for attempt in attempts:
@@ -281,7 +293,7 @@ def results(session: Session, course: Course) -> schemas.TestResults:
             )
             for e in enrolments
         ),
-        key=lambda s: s.display_name.casefold(),
+        key=lambda s: name_order(s.display_name),
     )
 
     averages = []

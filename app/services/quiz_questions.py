@@ -29,7 +29,8 @@ from app.models import (
     TutorSettings,
 )
 from app.schemas import quizzes as schemas
-from app.services import ai_settings, exercises, interactions, tutor
+from app.services import ai_settings, interactions, tutor
+from app.services.fragment_refs import without_fragment_refs
 from app.services.retrieval import Hit, retrieve
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ def statement_key(statement: str) -> str:
 
 def _text(value: object, limit: int, content: str) -> str | None:
     if isinstance(value, str) and value.strip():
-        return exercises.without_fragment_refs(value.strip(), content)[:limit] or None
+        return without_fragment_refs(value.strip(), content)[:limit] or None
     return None
 
 

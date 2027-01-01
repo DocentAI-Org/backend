@@ -92,7 +92,9 @@ def _tutor(
         task="tutor",
         route=ai.route("tutor"),
     )
-    reply = tutor.ground_reply(result.data, len(hits))
+    reply = tutor.ground_reply(
+        result.data, len(hits), tutor.content_text(hits, message)
+    )
     return reply.kind, reply.text or tutor.no_source_text(settings), len(hits), result
 
 
