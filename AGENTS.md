@@ -118,7 +118,7 @@ Code comments cite them by number, e.g. "AGENTS.md II".
 - Secrets only in environment variables. `.env` is ignored; `.env.example` documents every
   setting. A deployed environment sets `ENVIRONMENT=staging` or `production`, so the server
   refuses to start with a local default secret.
-- Deployment: Docker image on Railway (EU region), Sentry.
+- Deployment: Docker image; the host is not chosen yet (EU region required). Sentry.
 
 ## Feature numbers
 
